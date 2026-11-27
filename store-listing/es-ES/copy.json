@@ -23,10 +23,6 @@
     "title": "Busca palabras,\n*en cada nota*",
     "body": "Cada resultado resaltado, línea a línea."
   },
-  "outline": {
-    "title": "Salta a\n*cualquier título*",
-    "body": "Notas largas, cada sección a un toque."
-  },
   "theme": {
     "title": "Claro, oscuro,\n*tu color*",
     "body": "Modo oscuro y doce temas de color."

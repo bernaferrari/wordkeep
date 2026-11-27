@@ -23,10 +23,6 @@
     "title": "Find any word,\n*in any note*",
     "body": "Every match highlighted, line by line."
   },
-  "outline": {
-    "title": "Jump to\n*any heading*",
-    "body": "Long notes, one tap to each section."
-  },
   "theme": {
     "title": "Light, dark,\n*your color*",
     "body": "Dark mode and twelve color themes."

@@ -23,10 +23,6 @@
     "title": "Cerca un mot\n*a qualsevol nota*",
     "body": "Cada coincidència, ressaltada."
   },
-  "outline": {
-    "title": "Salta a\n*qualsevol títol*",
-    "body": "Notes llargues, un toc per secció."
-  },
   "theme": {
     "title": "Clar, fosc,\n*el teu color*",
     "body": "Mode fosc i dotze temes de color."

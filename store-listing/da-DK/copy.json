@@ -23,10 +23,6 @@
     "title": "Find hvert ord,\n*i hver note*",
     "body": "Hvert match fremhævet, linje for linje."
   },
-  "outline": {
-    "title": "Hop til\n*hver overskrift*",
-    "body": "Lange noter, ét tryk til hvert afsnit."
-  },
   "theme": {
     "title": "Lys, mørk,\n*din farve*",
     "body": "Mørk tilstand og tolv farvetemaer."
