@@ -142,10 +142,5 @@ dependencies {
     implementation(libs.koin.annotations)
 
     implementation(libs.androidx.appfunctions)
-    implementation(libs.androidx.appfunctions.service)
     ksp(libs.androidx.appfunctions.compiler)
-}
-
-ksp {
-    arg("appfunctions:aggregateAppFunctions", "true")
 }

@@ -1,8 +1,12 @@
 // Wordkeep: a notebook page under the whole strip. The ruled lines and paper tone are laid out in panorama
 // coordinates, and each Markdown mark sits on a seam, so neighbouring cards share it and the set reads as one page.
-import {panoramaGradient} from './studio/shapes.js';
+import type {Theme, ThemeContext} from 'screenshot-studio';
 
-function brand(main) {
+/** What a card can set in gallery.json: the highlighter color, the name banner, and the Markdown mark on its right seam. */
+type Fields = {hl?: string; brand?: boolean; glyph?: string};
+import {panoramaGradient} from 'screenshot-studio/shapes';
+
+function brand(main: HTMLElement) {
   const node = document.createElement('div');
   node.className = 'brand';
   node.dataset.checkBounds = '';
@@ -12,7 +16,7 @@ function brand(main) {
 }
 
 /** One Markdown mark per seam: the mark of card k sits on the seam between card k and k + 1. */
-function glyph(main, {W, H, kind, index, slides}, k) {
+function glyph(main: HTMLElement, {W, H, index, slides}: ThemeContext<Fields>, k: number) {
   const s = slides[k];
   if (!s || !s.glyph || k >= slides.length - 1) return;
   const node = document.createElement('div');
@@ -49,4 +53,4 @@ export default {
     glyph(main, ctx, index - 1);
     glyph(main, ctx, index);
   }
-};
+} satisfies Theme<Fields>;

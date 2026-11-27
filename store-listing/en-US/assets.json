@@ -2,91 +2,123 @@
   "galleries": {
     "phone": [
       {
-        "file": "phone/01-home.jpg",
+        "locale": "en-US",
+        "kind": "phone",
+        "index": 0,
         "feature": "home",
-        "slide": 0,
+        "file": "phone/01-home.jpg",
         "width": 1080,
         "height": 1920,
-        "bytes": 241111,
+        "bytes": 242175,
+        "notes": [],
+        "slide": 0,
         "sources": [
           "raw/phone/home.png"
         ]
       },
       {
-        "file": "phone/02-write.jpg",
+        "locale": "en-US",
+        "kind": "phone",
+        "index": 1,
         "feature": "write",
-        "slide": 1,
+        "file": "phone/02-write.jpg",
         "width": 1080,
         "height": 1920,
-        "bytes": 204140,
+        "bytes": 204185,
+        "notes": [],
+        "slide": 1,
         "sources": [
           "raw/phone/editor.png",
           "raw/phone/preview.png"
         ]
       },
       {
-        "file": "phone/03-todo.jpg",
+        "locale": "en-US",
+        "kind": "phone",
+        "index": 2,
         "feature": "todo",
-        "slide": 2,
+        "file": "phone/03-todo.jpg",
         "width": 1080,
         "height": 1920,
-        "bytes": 173953,
+        "bytes": 173923,
+        "notes": [],
+        "slide": 2,
         "sources": [
           "raw/phone/todo.png"
         ]
       },
       {
-        "file": "phone/04-search.jpg",
+        "locale": "en-US",
+        "kind": "phone",
+        "index": 3,
         "feature": "search",
-        "slide": 3,
+        "file": "phone/04-search.jpg",
         "width": 1080,
         "height": 1920,
-        "bytes": 167488,
+        "bytes": 167482,
+        "notes": [],
+        "slide": 3,
         "sources": [
           "raw/phone/search.png"
         ]
       },
       {
-        "file": "phone/05-color.jpg",
+        "locale": "en-US",
+        "kind": "phone",
+        "index": 4,
         "feature": "color",
-        "slide": 4,
+        "file": "phone/05-color.jpg",
         "width": 1080,
         "height": 1920,
-        "bytes": 201288,
+        "bytes": 201305,
+        "notes": [],
+        "slide": 4,
         "sources": [
           "raw/phone/color.png"
         ]
       },
       {
-        "file": "phone/06-folders.jpg",
+        "locale": "en-US",
+        "kind": "phone",
+        "index": 5,
         "feature": "folders",
-        "slide": 5,
+        "file": "phone/06-folders.jpg",
         "width": 1080,
         "height": 1920,
-        "bytes": 222469,
+        "bytes": 223359,
+        "notes": [],
+        "slide": 5,
         "sources": [
           "raw/phone/journal.png"
         ]
       },
       {
-        "file": "phone/07-theme.jpg",
+        "locale": "en-US",
+        "kind": "phone",
+        "index": 6,
         "feature": "theme",
-        "slide": 6,
+        "file": "phone/07-theme.jpg",
         "width": 1080,
         "height": 1920,
-        "bytes": 229065,
+        "bytes": 230366,
+        "notes": [],
+        "slide": 6,
         "sources": [
           "raw/phone/dark-editor.png",
           "raw/phone/settings.png"
         ]
       },
       {
-        "file": "phone/08-files.jpg",
+        "locale": "en-US",
+        "kind": "phone",
+        "index": 7,
         "feature": "files",
-        "slide": 7,
+        "file": "phone/08-files.jpg",
         "width": 1080,
         "height": 1920,
-        "bytes": 188336,
+        "bytes": 189239,
+        "notes": [],
+        "slide": 7,
         "sources": [
           "raw/phone/files.png"
         ]
@@ -94,57 +126,77 @@
     ],
     "tablet7": [
       {
-        "file": "tablet7/01-home.jpg",
+        "locale": "en-US",
+        "kind": "tablet7",
+        "index": 0,
         "feature": "home",
-        "slide": 0,
+        "file": "tablet7/01-home.jpg",
         "width": 1200,
         "height": 1920,
-        "bytes": 296023,
+        "bytes": 296658,
+        "notes": [],
+        "slide": 0,
         "sources": [
           "raw/tablet7/home.png"
         ]
       },
       {
-        "file": "tablet7/02-write.jpg",
+        "locale": "en-US",
+        "kind": "tablet7",
+        "index": 1,
         "feature": "write",
-        "slide": 1,
+        "file": "tablet7/02-write.jpg",
         "width": 1200,
         "height": 1920,
-        "bytes": 211038,
+        "bytes": 211246,
+        "notes": [],
+        "slide": 1,
         "sources": [
           "raw/tablet7/editor.png",
           "raw/tablet7/preview.png"
         ]
       },
       {
-        "file": "tablet7/03-search.jpg",
+        "locale": "en-US",
+        "kind": "tablet7",
+        "index": 2,
         "feature": "search",
-        "slide": 2,
+        "file": "tablet7/03-search.jpg",
         "width": 1200,
         "height": 1920,
-        "bytes": 162863,
+        "bytes": 162834,
+        "notes": [],
+        "slide": 2,
         "sources": [
           "raw/tablet7/search.png"
         ]
       },
       {
-        "file": "tablet7/04-theme.jpg",
+        "locale": "en-US",
+        "kind": "tablet7",
+        "index": 3,
         "feature": "theme",
-        "slide": 3,
+        "file": "tablet7/04-theme.jpg",
         "width": 1200,
         "height": 1920,
-        "bytes": 307893,
+        "bytes": 308430,
+        "notes": [],
+        "slide": 3,
         "sources": [
           "raw/tablet7/dark.png"
         ]
       },
       {
-        "file": "tablet7/05-files.jpg",
+        "locale": "en-US",
+        "kind": "tablet7",
+        "index": 4,
         "feature": "files",
-        "slide": 4,
+        "file": "tablet7/05-files.jpg",
         "width": 1200,
         "height": 1920,
-        "bytes": 201632,
+        "bytes": 202446,
+        "notes": [],
+        "slide": 4,
         "sources": [
           "raw/tablet7/files.png"
         ]
@@ -152,57 +204,77 @@
     ],
     "tablet10": [
       {
-        "file": "tablet10/01-home.jpg",
+        "locale": "en-US",
+        "kind": "tablet10",
+        "index": 0,
         "feature": "home",
-        "slide": 0,
+        "file": "tablet10/01-home.jpg",
         "width": 1920,
         "height": 1200,
-        "bytes": 220092,
+        "bytes": 220717,
+        "notes": [],
+        "slide": 0,
         "sources": [
           "raw/tablet10/home.png"
         ]
       },
       {
-        "file": "tablet10/02-write.jpg",
+        "locale": "en-US",
+        "kind": "tablet10",
+        "index": 1,
         "feature": "write",
-        "slide": 1,
+        "file": "tablet10/02-write.jpg",
         "width": 1920,
         "height": 1200,
-        "bytes": 225489,
+        "bytes": 226053,
+        "notes": [],
+        "slide": 1,
         "sources": [
           "raw/tablet10/editor.png",
           "raw/tablet10/preview.png"
         ]
       },
       {
-        "file": "tablet10/03-search.jpg",
+        "locale": "en-US",
+        "kind": "tablet10",
+        "index": 2,
         "feature": "search",
-        "slide": 2,
+        "file": "tablet10/03-search.jpg",
         "width": 1920,
         "height": 1200,
-        "bytes": 141105,
+        "bytes": 141504,
+        "notes": [],
+        "slide": 2,
         "sources": [
           "raw/tablet10/search.png"
         ]
       },
       {
-        "file": "tablet10/04-theme.jpg",
+        "locale": "en-US",
+        "kind": "tablet10",
+        "index": 3,
         "feature": "theme",
-        "slide": 3,
+        "file": "tablet10/04-theme.jpg",
         "width": 1920,
         "height": 1200,
-        "bytes": 230368,
+        "bytes": 230800,
+        "notes": [],
+        "slide": 3,
         "sources": [
           "raw/tablet10/dark.png"
         ]
       },
       {
-        "file": "tablet10/05-files.jpg",
+        "locale": "en-US",
+        "kind": "tablet10",
+        "index": 4,
         "feature": "files",
-        "slide": 4,
+        "file": "tablet10/05-files.jpg",
         "width": 1920,
         "height": 1200,
-        "bytes": 164945,
+        "bytes": 165654,
+        "notes": [],
+        "slide": 4,
         "sources": [
           "raw/tablet10/files.png"
         ]
@@ -210,36 +282,48 @@
     ],
     "readme": [
       {
-        "file": "readme/hero.jpg",
+        "locale": "en-US",
+        "kind": "readme",
+        "index": 0,
         "feature": "readme-hero",
-        "slide": 0,
+        "file": "readme/hero.jpg",
         "width": 2400,
         "height": 1260,
-        "bytes": 327959,
+        "bytes": 328991,
+        "notes": [],
+        "slide": 0,
         "sources": [
           "raw/tablet7/home.png",
           "raw/phone/editor.png"
         ]
       },
       {
-        "file": "readme/big-screen.jpg",
+        "locale": "en-US",
+        "kind": "readme",
+        "index": 1,
         "feature": "readme-spread",
-        "slide": 1,
+        "file": "readme/big-screen.jpg",
         "width": 2400,
         "height": 1260,
-        "bytes": 291690,
+        "bytes": 292407,
+        "notes": [],
+        "slide": 1,
         "sources": [
           "raw/tablet10/home.png",
           "raw/phone/preview.png"
         ]
       },
       {
-        "file": "readme/before-after.jpg",
+        "locale": "en-US",
+        "kind": "readme",
+        "index": 2,
         "feature": "readme-compare",
-        "slide": 2,
+        "file": "readme/before-after.jpg",
         "width": 2400,
         "height": 1260,
-        "bytes": 404426,
+        "bytes": 405018,
+        "notes": [],
+        "slide": 2,
         "sources": [
           "raw/compare/markor-home.png",
           "raw/phone/home.png",

@@ -1,36 +1,37 @@
 package com.bernaferrari.wordkeep.appfunctions
 
-import com.bernaferrari.wordkeep.domain.model.isNoteFileName
+import androidx.annotation.RequiresApi
 import androidx.appfunctions.AppFunctionAppUnknownException
-import android.annotation.SuppressLint
-import androidx.appfunctions.AppFunctionContext
+import androidx.appfunctions.AppFunctionDeclaration
 import androidx.appfunctions.AppFunctionElementNotFoundException
 import androidx.appfunctions.AppFunctionInvalidArgumentException
 import androidx.appfunctions.AppFunctionSerializable
-import androidx.appfunctions.service.AppFunction
-import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
+import androidx.appfunctions.AppFunctionService
+import androidx.appfunctions.AppFunctionServiceEntryPoint
 import com.bernaferrari.wordkeep.domain.model.Document
+import com.bernaferrari.wordkeep.domain.model.isNoteFileName
 import com.bernaferrari.wordkeep.domain.repository.FileInfo
 import com.bernaferrari.wordkeep.domain.repository.IDocumentRepository
 import com.bernaferrari.wordkeep.domain.repository.IFileRepository
+import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
 import kotlinx.coroutines.flow.first
 import okio.Path
 import okio.Path.Companion.toPath
-import org.koin.core.annotation.Named
-import org.koin.core.annotation.Single
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+import org.koin.core.qualifier.named
 
 /**
  * Exposes Markor note-taking capabilities to Android AppFunctions (on-device AI agents).
  */
-@Single
-// AppFunctions compiler alpha13 still requires this restricted context (b/500281348).
-@SuppressLint("RestrictedApi")
-class NoteFunctions(
-    private val fileRepository: IFileRepository,
-    private val documentRepository: IDocumentRepository,
-    private val settingsRepository: ISettingsRepository,
-    @Named("default_notebook_path") private val defaultNotebookPath: String,
-) {
+@RequiresApi(36)
+@AppFunctionServiceEntryPoint(serviceName = "WordkeepAppFunctionService", appFunctionXmlFileName = "wordkeep_functions")
+abstract class NoteFunctions : AppFunctionService(), KoinComponent {
+    private val fileRepository by inject<IFileRepository>()
+    private val documentRepository by inject<IDocumentRepository>()
+    private val settingsRepository by inject<ISettingsRepository>()
+    private val defaultNotebookPath by inject<String>(named("default_notebook_path"))
+
     /** A note returned by AppFunctions. */
     @AppFunctionSerializable(isDescribedByKDoc = true)
     data class Note(
@@ -45,11 +46,10 @@ class NoteFunctions(
     /**
      * Lists all notes in the user's notebook directory.
      *
-     * @param appFunctionContext The context in which the AppFunction is executed.
      * @return All notes, or null if the notebook is empty.
      */
-    @AppFunction(isDescribedByKDoc = true)
-    suspend fun listNotes(appFunctionContext: AppFunctionContext): List<Note>? {
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    suspend fun listNotes(): List<Note>? {
         val notes = listNoteFiles().map { file -> file.toNote() }
         return notes.ifEmpty { null }
     }
@@ -57,14 +57,12 @@ class NoteFunctions(
     /**
      * Creates a new markdown note in the user's notebook.
      *
-     * @param appFunctionContext The context in which the AppFunction is executed.
      * @param title The title of the note (used as the filename).
      * @param content The note body content. Defaults to empty.
      * @return The created note.
      */
-    @AppFunction(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun createNote(
-        appFunctionContext: AppFunctionContext,
         title: String,
         content: String?,
     ): Note {
@@ -88,13 +86,11 @@ class NoteFunctions(
     /**
      * Searches notes by filename or content within the notebook.
      *
-     * @param appFunctionContext The context in which the AppFunction is executed.
      * @param query The search term to match against note titles and content.
      * @return Matching notes.
      */
-    @AppFunction(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun searchNotes(
-        appFunctionContext: AppFunctionContext,
         query: String,
     ): List<Note> {
         if (query.isBlank()) {
@@ -117,13 +113,11 @@ class NoteFunctions(
     /**
      * Appends text to the Quick Note scratchpad.
      *
-     * @param appFunctionContext The context in which the AppFunction is executed.
      * @param text The text to append to the quick note.
      * @return The updated quick note.
      */
-    @AppFunction(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun appendToQuickNote(
-        appFunctionContext: AppFunctionContext,
         text: String,
     ): Note {
         if (text.isBlank()) {

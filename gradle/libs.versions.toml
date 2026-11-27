@@ -1,8 +1,8 @@
 [versions]
+skiko = "0.156.1"
 activityCompose = "1.13.0"
-agp = "9.4.1"
-appfunctions = "1.0.0-alpha13"
-appfunctionsService = "1.0.0-alpha09"
+agp = "9.5.1"
+appfunctions = "1.0.0-rc01"
 assertj = "3.27.7"
 coil = "3.6.3"
 # JetBrains Material 3 publishes independently of Compose Multiplatform.
@@ -15,11 +15,11 @@ glance = "1.2.0"
 glanceAppwidget = "1.2.0"
 junit = "4.13.2"
 koin = "4.2.2"
-koinCompiler = "1.2.1"
+koinCompiler = "1.2.3"
 kotlin = "2.4.21"
 kotlinxDatetime = "0.8.0"
-kotlinxSerializationJson = "1.12.0"
-ksp = "2.3.12"
+kotlinxSerializationJson = "1.13.0"
+ksp = "2.3.14"
 lifecycle = "2.11.0"
 materialkolor = "6.0.0"
 navigation3ui = "1.2.0"
@@ -28,10 +28,10 @@ room = "3.0.3"
 sqlite = "2.7.1"
 
 [libraries]
+skiko-wasm-js = { module = "org.jetbrains.skiko:skiko-wasm-js", version.ref = "skiko" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-appfunctions = { module = "androidx.appfunctions:appfunctions", version.ref = "appfunctions" }
 androidx-appfunctions-compiler = { module = "androidx.appfunctions:appfunctions-compiler", version.ref = "appfunctions" }
-androidx-appfunctions-service = { module = "androidx.appfunctions:appfunctions-service", version.ref = "appfunctionsService" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 androidx-glance = { module = "androidx.glance:glance", version.ref = "glance" }

@@ -3,11 +3,11 @@
 // the app's own dark theme. `npx screenshot-studio recapture` builds the storeCapture flavour, runs this for every
 // device size, and exports. Alone, after ./gradlew :app:assembleFlavorDefaultStoreCapture:
 //   npx screenshot-studio tour [--profile phone] [--locale de-DE] [--only home,editor]
+import type {Tour, TourDevice} from 'screenshot-studio';
 
 /** Start the app on the amber palette (seeding the notebook when its data was cleared). */
-const open = (d, extras = {}, clear = false) => d.launch({clear, extras: {palette: 'amber', ...extras}});
+const open = (d: TourDevice, extras: Record<string, string> = {}, clear = false) => d.launch({clear, extras: {palette: 'amber', ...extras}});
 
-/** @type {import('screenshot-studio').Tour} */
 export default {
   app: 'com.bernaferrari.wordkeep.storecapture',
   activity: 'com.bernaferrari.wordkeep.storecapture.StoreCaptureActivity',
@@ -40,4 +40,4 @@ export default {
       'dark-editor': d => d.tap('Lisbon in May', {key: 'dark|Lisbon in May'}),
     },
   },
-};
+} satisfies Tour;

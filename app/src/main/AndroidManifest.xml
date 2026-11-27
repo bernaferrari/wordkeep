@@ -46,9 +46,22 @@
         android:resizeableActivity="true"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
-        appfn:description="@string/app_function_app_description"
+        appfn:instructions="@string/app_function_app_description"
         appfn:displayDescription="@string/app_function_app_display_description"
         tools:targetApi="o">
+
+        <service
+            android:name=".appfunctions.WordkeepAppFunctionService"
+            android:enabled="@bool/enable_app_functions"
+            android:exported="true"
+            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE"
+            tools:targetApi="36">
+            <property android:name="android.app.appfunctions.v2" android:value="wordkeep_functions.xml" />
+            <intent-filter>
+                <action android:name="android.app.appfunctions.AppFunctionService" />
+            </intent-filter>
+        </service>
+
 
         <property
             android:name="android.app.appfunctions.app_metadata"
