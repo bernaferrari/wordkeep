@@ -50,6 +50,7 @@ internal fun EditorTopBar(
     isPreviewMode: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
+    canFindReplace: Boolean = true,
     hasOutline: Boolean,
     isFocusMode: Boolean,
     isArchived: Boolean = false,
@@ -163,6 +164,7 @@ internal fun EditorTopBar(
                             onFindReplace()
                             showOverflowMenu = false
                         },
+                        enabled = canFindReplace,
                     )
                     HorizontalDivider()
                     DropdownMenuItem(

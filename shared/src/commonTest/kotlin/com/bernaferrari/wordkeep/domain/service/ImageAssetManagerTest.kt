@@ -82,4 +82,55 @@ class ImageAssetManagerTest {
         fs.createDirectory(assetsPath)
         assertTrue(manager.hasAssetsFolder(notePath))
     }
+
+    @Test
+    fun findOrphanedAssets_preservesTitledAngleBracketAndEncodedReferences() = runTest {
+        val fs = FakeFileSystem()
+        val manager = ImageAssetManager.createForTesting(fs)
+        val notePath = "/notes/note.md".toPath()
+        val assetsPath = manager.getAssetsFolderPath(notePath)
+        fs.createDirectories(assetsPath)
+        fs.write(assetsPath / "img.png") { write(byteArrayOf(1)) }
+        fs.write(assetsPath / "my photo.png") { write(byteArrayOf(2)) }
+        fs.write(assetsPath / "encoded img.png") { write(byteArrayOf(3)) }
+        fs.write(assetsPath / "orphan.png") { write(byteArrayOf(4)) }
+
+        val content = """
+            ![alt](./note_assets/img.png "Caption")
+            ![alt](<./note_assets/my photo.png>)
+            ![enc](./note_assets/encoded%20img.png)
+        """.trimIndent()
+
+        val orphaned = manager.findOrphanedAssets(notePath, content)
+
+        assertEquals(listOf("orphan.png"), orphaned.map { it.name })
+    }
+
+    @Test
+    fun listAssetsAndSize_ignoreSubdirectories() = runTest {
+        val fs = FakeFileSystem()
+        val manager = ImageAssetManager.createForTesting(fs)
+        val notePath = "/notes/note.md".toPath()
+        val assetsPath = manager.getAssetsFolderPath(notePath)
+        fs.createDirectories(assetsPath / "nested.png".toPath().parent!!)
+        fs.createDirectories(assetsPath / "weird.jpg")
+        fs.write(assetsPath / "real.png") { write(byteArrayOf(1, 2, 3)) }
+
+        val assets = manager.listAssets(notePath)
+
+        assertEquals(listOf("real.png"), assets.map { it.name })
+        assertEquals(3L, manager.getAssetsSize(notePath))
+    }
+
+    @Test
+    fun getAssetsFolderPath_dotfileDoesNotCollideWithNormalFile() {
+        val manager = ImageAssetManager()
+        val dotfile = manager.getAssetsFolderPath("/notes/.env".toPath())
+        val normal = manager.getAssetsFolderPath("/notes/env.md".toPath())
+
+        assertNotEquals(dotfile, normal)
+        assertEquals(".env_assets", dotfile.name)
+        assertEquals("env_assets", normal.name)
+        assertEquals("note_assets", manager.getAssetsFolderPath("/notes/note.md".toPath()).name)
+    }
 }

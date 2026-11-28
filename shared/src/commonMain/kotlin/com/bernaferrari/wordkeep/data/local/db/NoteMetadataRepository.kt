@@ -35,7 +35,7 @@ internal class NoteMetadataRepository(
         dao.getNoteWithLabelsByPath(path)?.toDomain()
 
     override suspend fun updatePath(oldPath: String, newPath: String, nowMillis: Long) {
-        dao.moveNotePath(oldPath, newPath)
+        dao.moveNotePath(oldPath, newPath, nowMillis)
     }
 
     override suspend fun deleteByPath(path: String) {
@@ -47,6 +47,9 @@ internal class NoteMetadataRepository(
     }
 
     override suspend fun setLabelsForPath(path: String, labels: List<String>) {
+        if (dao.getNoteByPath(path) == null) {
+            dao.upsertNote(NoteMetadataMapper.buildNoteEntityFromPath(path, null, nowMillis()))
+        }
         val note = dao.getNoteByPath(path) ?: return
         setLabelsForNote(note.id, labels)
     }

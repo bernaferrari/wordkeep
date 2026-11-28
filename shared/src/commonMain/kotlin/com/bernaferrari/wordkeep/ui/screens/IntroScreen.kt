@@ -110,8 +110,15 @@ fun IntroScreen(
         if (isFinishing) return
         isFinishing = true
         scope.launch {
-            viewModel.setStorageMode(isExternal = false, internalPath = systemInternalFilesDir)
-            onIntroFinished()
+            try {
+                viewModel.setStorageMode(isExternal = false, internalPath = systemInternalFilesDir)
+                onIntroFinished()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                isFinishing = false
+                throw e
+            } catch (_: Exception) {
+                isFinishing = false
+            }
         }
     }
 
@@ -121,9 +128,18 @@ fun IntroScreen(
             if (!isFinishing) {
                 isFinishing = true
                 scope.launch {
-                    viewModel.setStorageMode(isExternal = true, internalPath = systemInternalFilesDir)
-                    onIntroFinished()
-                    requestPermissions = false
+                    try {
+                        viewModel.setStorageMode(isExternal = true, internalPath = systemInternalFilesDir)
+                        onIntroFinished()
+                        requestPermissions = false
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        isFinishing = false
+                        requestPermissions = false
+                        throw e
+                    } catch (_: Exception) {
+                        isFinishing = false
+                        requestPermissions = false
+                    }
                 }
             }
         },
@@ -368,7 +384,11 @@ private fun WelcomeNote(modifier: Modifier = Modifier) {
                         .padding(bottom = 40.dp)
                         .drawWithContent {
                             drawContent()
-                            val caret = layout?.getCursorRect(typedChars)
+                            val caret = layout?.let { textLayout ->
+                                textLayout.getCursorRect(
+                                    typedChars.coerceIn(0, textLayout.layoutInput.text.length)
+                                )
+                            }
                             if (caret != null && caretVisible) {
                                 val width = 2.dp.toPx()
                                 drawRoundRect(

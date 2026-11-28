@@ -98,26 +98,34 @@ internal class FileBrowserActionController(
             clearSelection()
             return
         }
-        var failures = 0
-        val selectedSet = selected.toSet()
-        if (isTrashMode) {
-            trashFiles.value = trashFiles.value.filterNot { it.path in selectedSet }
-            selected.forEach { path ->
-                if (operations.deletePermanently(path)) operations.removeTrashMetadata(path) else failures++
+        try {
+            var failures = 0
+            val selectedSet = selected.toSet()
+            if (isTrashMode) {
+                trashFiles.value = trashFiles.value.filterNot { it.path in selectedSet }
+                selected.forEach { path ->
+                    if (operations.deletePermanently(path)) operations.removeTrashMetadata(path) else failures++
+                }
+            } else {
+                files.value = files.value.filterNot { it.path in selectedSet }
+                selected.forEach { path ->
+                    val destination = operations.moveToTrash(path)
+                    if (destination == null) failures++ else operations.moveNoteMetadata(path, destination)
+                }
             }
-        } else {
-            files.value = files.value.filterNot { it.path in selectedSet }
-            selected.forEach { path ->
-                val destination = operations.moveToTrash(path)
-                if (destination == null) failures++ else operations.moveNoteMetadata(path, destination)
+            clearSelection()
+            if (isTrashMode) loadTrashFiles() else refreshFiles()
+            if (failures > 0) {
+                messageManager.error(getString(Res.string.some_items_not_deleted))
+            } else {
+                messageManager.success(getString(if (isTrashMode) Res.string.deleted_permanently else Res.string.moved_to_trash))
             }
-        }
-        clearSelection()
-        if (isTrashMode) loadTrashFiles() else refreshFiles()
-        if (failures > 0) {
-            messageManager.error(getString(Res.string.some_items_not_deleted))
-        } else {
-            messageManager.success(getString(if (isTrashMode) Res.string.deleted_permanently else Res.string.moved_to_trash))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            clearSelection()
+            runCatching { if (isTrashMode) loadTrashFiles() else refreshFiles() }
+            messageManager.error(getString(Res.string.failed_to_delete_with_arg, e.message ?: ""))
         }
     }
 }

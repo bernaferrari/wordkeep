@@ -43,6 +43,47 @@ class NoteMetadataRepositoryJvmTest {
         }
     }
 
+    @Test
+    fun setLabelsForPath_createsNoteRowWhenMissing() = runTest {
+        withRepository { repository ->
+            assertNull(repository.getNoteByPath("/notes/ghost.md"))
+
+            repository.setLabelsForPath("/notes/ghost.md", listOf("work"))
+
+            val note = assertNotNull(repository.getNoteByPath("/notes/ghost.md"))
+            assertEquals(setOf("work"), note.labels.map { it.name }.toSet())
+        }
+    }
+
+    @Test
+    fun updatePath_updatesNoteTypeTitleAndTimestamp() = runTest {
+        withRepository { repository ->
+            repository.upsertFromPath("/notes/todo.txt", nowMillis = 100L)
+            val before = assertNotNull(repository.getNoteByPath("/notes/todo.txt"))
+
+            repository.updatePath("/notes/todo.txt", "/notes/todo.md", nowMillis = 500L)
+
+            val moved = assertNotNull(repository.getNoteByPath("/notes/todo.md"))
+            assertEquals(500L, moved.updatedAt)
+            assertEquals("todo", moved.title)
+            assertEquals(before.id, moved.id)
+        }
+    }
+
+    @Test
+    fun updatePath_preservesExplicitHeadingDerivedTitle() = runTest {
+        withRepository { repository ->
+            repository.upsertFromContent("/notes/note.md", "# My Custom Title\nbody", nowMillis = 100L)
+            val before = assertNotNull(repository.getNoteByPath("/notes/note.md"))
+            assertEquals("My Custom Title", before.title)
+
+            repository.updatePath("/notes/note.md", "/notes/renamed.md", nowMillis = 200L)
+
+            val moved = assertNotNull(repository.getNoteByPath("/notes/renamed.md"))
+            assertEquals("My Custom Title", moved.title)
+        }
+    }
+
     private suspend fun withRepository(block: suspend (NoteMetadataRepository) -> Unit) {
         val database = Room.inMemoryDatabaseBuilder<NoteMetadataDatabase>()
             .setDriver(BundledSQLiteDriver())

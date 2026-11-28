@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import okio.Path.Companion.toPath
 import com.bernaferrari.wordkeep.util.platformFileSystem
 import org.koin.core.annotation.Single
 
@@ -22,7 +23,7 @@ class ImageAssetManager : IAssetRepository {
     private var fileSystem = platformFileSystem
 
     // Supported image extensions
-    private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "bmp")
+    private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "heic", "heif", "avif")
 
     private fun imageFileName(originalName: String): String {
         val rawExtension = originalName.substringAfterLast(".", "")
@@ -41,9 +42,11 @@ class ImageAssetManager : IAssetRepository {
      * E.g., for "/notes/mydoc.md" -> "/notes/mydoc_assets/"
      */
     override fun getAssetsFolderPath(filePath: Path): Path {
+        // Dotfile-safe: "/notes/.env" -> ".env_assets" (NOT "env_assets", which would
+        // collide with "/notes/env.md").
         val fileName = filePath.name.substringBeforeLast(".")
-            .ifBlank { filePath.name.trimStart('.').ifBlank { "note" } }
-        val parent = filePath.parent ?: filePath
+            .ifBlank { filePath.name.ifBlank { "note" } }
+        val parent = filePath.parent ?: ".".toPath()
         return parent / "${fileName}_assets"
     }
 
@@ -130,7 +133,7 @@ class ImageAssetManager : IAssetRepository {
                     ext in imageExtensions
                 }
                 .mapNotNull { path ->
-                    val metadata = fileSystem.metadata(path)
+                    val metadata = fileSystem.metadataOrNull(path)?.takeIf { it.isRegularFile } ?: return@mapNotNull null
                     AssetInfo(
                         path = path,
                         name = path.name,
@@ -145,16 +148,35 @@ class ImageAssetManager : IAssetRepository {
     }
 
     /**
+     * Parse the destination of a Markdown link target, stripping optional
+     * angle brackets and optional whitespace-separated titles.
+     * Examples:
+     *   `./a_assets/img.png "caption"` -> `./a_assets/img.png`
+     *   `<./a_assets/my photo.png> "caption"` -> `./a_assets/my photo.png`
+     */
+    internal fun parseMarkdownLinkTarget(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith('<')) {
+            val end = trimmed.indexOf('>')
+            return if (end > 1) trimmed.substring(1, end) else null
+        }
+        // Strip optional title: whitespace followed by a quoted string at the end.
+        val titleRegex = """\s+(".*"|'.*'|\(.*\))\s*$""".toRegex()
+        return trimmed.replace(titleRegex, "").trim().ifEmpty { null }
+    }
+
+    /**
      * Extract image references from markdown content.
      * Supports: ![](path), ![alt](path), <img src="path">
      */
     fun extractImageReferences(content: String): Set<String> {
         val references = mutableSetOf<String>()
 
-        // Match ![...](path)
+        // Match ![...](target) — target may be angle-bracketed and/or followed by a title.
         val markdownImageRegex = """!\[.*?\]\(([^)]+)\)""".toRegex()
         markdownImageRegex.findAll(content).forEach { match ->
-            references.add(match.groupValues[1])
+            parseMarkdownLinkTarget(match.groupValues[1])?.let { references.add(it) }
         }
 
         // Match <img src="path">
@@ -179,7 +201,9 @@ class ImageAssetManager : IAssetRepository {
                 val assetName = asset.name
                 references.none { ref ->
                     val cleanRef = ref.substringBefore('?').substringBefore('#').trim()
-                    cleanRef == assetName || cleanRef.endsWith("/$assetName") || cleanRef.endsWith("\\$assetName")
+                    val decodedRef = cleanRef.replace("%20", " ")
+                    cleanRef == assetName || cleanRef.endsWith("/$assetName") || cleanRef.endsWith("\\$assetName") ||
+                        decodedRef == assetName || decodedRef.endsWith("/$assetName") || decodedRef.endsWith("\\$assetName")
                 }
             }
         }
@@ -247,7 +271,7 @@ class ImageAssetManager : IAssetRepository {
                     ext in imageExtensions
                 }
                 .sumOf { path ->
-                    fileSystem.metadata(path).size ?: 0L
+                    fileSystem.metadataOrNull(path)?.takeIf { it.isRegularFile }?.size ?: 0L
                 }
         } catch (e: IOException) {
             0L

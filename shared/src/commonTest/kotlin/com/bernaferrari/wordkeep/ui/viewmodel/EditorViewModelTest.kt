@@ -20,13 +20,11 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okio.Path
 import okio.Path.Companion.toPath
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -43,11 +41,6 @@ class EditorViewModelTest {
     fun setUp() {
         dispatcher = StandardTestDispatcher()
         Dispatchers.setMain(dispatcher)
-    }
-
-    @AfterTest
-    fun tearDown() {
-        Dispatchers.resetMain()
     }
 
     @Test
@@ -231,7 +224,7 @@ class EditorViewModelTest {
         return fixture
     }
 
-@Test
+    @Test
     fun load_preservesContentWhenMetadataLookupThrows() = runTest(dispatcher) {
         val fixture = editorFixture()
         fixture.documents.files[fixture.path] = "content"
@@ -283,6 +276,83 @@ class EditorViewModelTest {
         advanceUntilIdle()
 
         assertEquals(".env", fixture.viewModel.titleInput)
+    }
+
+    @Test
+    fun load_sameSessionPreservesUnsavedEdits_newSessionReloadsAndClearsUndo() = runTest(dispatcher) {
+        val fixture = editorFixture()
+        fixture.documents.files[fixture.path] = "disk v1"
+        fixture.metadata.upsertFromPath(fixture.path.toString(), 1)
+
+        fixture.viewModel.load(fixture.path.toString(), sessionId = 1)
+        advanceUntilIdle()
+        assertEquals("disk v1", fixture.viewModel.content.text)
+
+        // Simulate unsaved user edits.
+        fixture.viewModel.updateContent(androidx.compose.ui.text.input.TextFieldValue("unsaved edits"))
+        fixture.viewModel.undoRedo.pushImmediate(androidx.compose.ui.text.input.TextFieldValue("disk v1"))
+
+        // Same session reload must preserve edits.
+        fixture.viewModel.load(fixture.path.toString(), sessionId = 1)
+        advanceUntilIdle()
+        assertEquals("unsaved edits", fixture.viewModel.content.text)
+
+        // New session reloads fresh disk content and clears the undo stack.
+        fixture.documents.files[fixture.path] = "disk v2"
+        fixture.metadata.setColor(fixture.path.toString(), 42)
+        fixture.viewModel.load(fixture.path.toString(), sessionId = 2)
+        advanceUntilIdle()
+
+        assertEquals("disk v2", fixture.viewModel.content.text)
+        assertEquals(0, fixture.viewModel.undoRedo.undoStack.size)
+        assertEquals(42, fixture.viewModel.noteColor)
+    }
+
+    @Test
+    fun resolveConflictLoadExternal_clearsUndoStack() = runTest(dispatcher) {
+        val fixture = editorFixture()
+        fixture.documents.files[fixture.path] = "original"
+        fixture.viewModel.load(fixture.path.toString())
+        advanceUntilIdle()
+        fixture.viewModel.updateContent(androidx.compose.ui.text.input.TextFieldValue("local edit"))
+        fixture.viewModel.undoRedo.pushImmediate(androidx.compose.ui.text.input.TextFieldValue("original"))
+
+        // Create external conflict on disk and save to trigger conflict state.
+        fixture.documents.files[fixture.path] = "external edit"
+        fixture.viewModel.save()
+        advanceUntilIdle()
+        assertNotNull(fixture.viewModel.conflictState)
+
+        fixture.viewModel.resolveConflictLoadExternal()
+        advanceUntilIdle()
+
+        assertEquals("external edit", fixture.viewModel.content.text)
+        assertEquals(0, fixture.viewModel.undoRedo.undoStack.size)
+        assertEquals(0, fixture.viewModel.undoRedo.redoStack.size)
+    }
+
+    @Test
+    fun setArchived_returnsFalseOnFailureAndTrueOnSuccess() = runTest(dispatcher) {
+        val fixture = editorFixture()
+        fixture.documents.files[fixture.path] = "content"
+        fixture.viewModel.load(fixture.path.toString())
+        advanceUntilIdle()
+
+        assertEquals(true, fixture.viewModel.setArchived(true))
+
+        val throwing = object : com.bernaferrari.wordkeep.domain.repository.INoteMetadataRepository by fixture.metadata {
+            override suspend fun setArchived(path: String, archived: Boolean) = throw IllegalStateException("archive boom")
+        }
+        val failingViewModel = EditorViewModel.createForTesting(
+            documentRepository = fixture.documents,
+            metadataRepository = throwing,
+            favoritesRepository = fixture.favorites,
+            messageManager = fixture.messages,
+        )
+        failingViewModel.load(fixture.path.toString())
+        advanceUntilIdle()
+
+        assertEquals(false, failingViewModel.setArchived(true))
     }
 
     private fun editorFixture(): EditorFixture {

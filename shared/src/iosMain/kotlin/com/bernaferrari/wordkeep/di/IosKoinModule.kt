@@ -59,7 +59,7 @@ actual class PlatformDiModule {
             create = true,
             error = null
         )
-        val path = requireNotNull(documentDirectory).path + "/NotebookPrivate"
+        val path = requireNotNull(documentDirectory).path + "/Notebook"
         ensureDirectory(path)
         return path
     }

@@ -117,6 +117,7 @@ internal fun EditorOverlays(
         AdvancedSearchReplaceDialog(
             onDismiss = onDismissSearch,
             onFindNext = { query ->
+                if (query.isEmpty()) return@AdvancedSearchReplaceDialog
                 val text = content.text
                 val startIndex = content.selection.max.coerceIn(0, text.length)
                 var index = text.indexOf(query, startIndex, ignoreCase = true)
@@ -130,6 +131,7 @@ internal fun EditorOverlays(
                 }
             },
             onReplace = { query, replacement ->
+                if (query.isEmpty() || isPreviewMode || conflictState != null) return@AdvancedSearchReplaceDialog
                 val text = content.text
                 val selection = content.selection
                 val selectionMin = selection.min.coerceIn(0, text.length)
@@ -161,6 +163,7 @@ internal fun EditorOverlays(
                 }
             },
             onReplaceAll = { query, replacement ->
+                if (query.isEmpty() || isPreviewMode || conflictState != null) return@AdvancedSearchReplaceDialog
                 val newText = content.text.replace(query, replacement, ignoreCase = true)
                 if (newText != content.text) {
                     undoRedo.pushImmediate(content)
@@ -179,7 +182,7 @@ internal fun EditorOverlays(
     }
 
     SlashCommandMenu(
-        visible = showSlashMenu && !isPreviewMode,
+        visible = showSlashMenu && !isPreviewMode && conflictState == null,
         query = slashQuery,
         onSelect = { command ->
             val newContent = applySlashCommand(content, command, slashStartIndex)

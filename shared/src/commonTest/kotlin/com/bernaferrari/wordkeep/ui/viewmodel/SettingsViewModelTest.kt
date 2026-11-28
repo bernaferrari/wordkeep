@@ -2,18 +2,17 @@ package com.bernaferrari.wordkeep.ui.viewmodel
 
 import com.bernaferrari.wordkeep.data.repository.FileRepository
 import com.bernaferrari.wordkeep.test.InMemorySettingsRepository
+import com.bernaferrari.wordkeep.ui.theme.ThemePaletteOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,9 +27,28 @@ class SettingsViewModelTest {
         Dispatchers.setMain(dispatcher)
     }
 
-    @AfterTest
-    fun tearDown() {
-        Dispatchers.resetMain()
+    // FileRepository hops onto Dispatchers.Default (real threads) for filesystem work, which the
+    // test scheduler cannot track. Poll real-time while advancing virtual time until the
+    // condition holds, instead of asserting after a single advanceUntilIdle().
+    private suspend fun kotlinx.coroutines.test.TestScope.awaitCondition(condition: suspend () -> Boolean) {
+        repeat(200) {
+            advanceUntilIdle()
+            // `repeat` is inline — this return exits the whole function when satisfied.
+            if (condition()) return
+            // Real-time wait on a real dispatcher so FileRepository's Dispatchers.Default
+            // hops can complete (virtual-time delays would not). Multiplatform-safe.
+            kotlinx.coroutines.withContext(Dispatchers.Default) { kotlinx.coroutines.delay(5) }
+        }
+        advanceUntilIdle()
+        check(condition()) { "condition not satisfied in time" }
+    }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.pumpRealTime(rounds: Int = 40) {
+        repeat(rounds) {
+            advanceUntilIdle()
+            kotlinx.coroutines.withContext(Dispatchers.Default) { kotlinx.coroutines.delay(5) }
+        }
+        advanceUntilIdle()
     }
 
     @Test
@@ -51,12 +69,14 @@ class SettingsViewModelTest {
             privateNotebookPath = "/private/Notebook",
         )
 
+        // Each switch is asynchronous and hops onto real threads; await each flip before
+        // firing the next one so the concurrent launches cannot complete out of order.
         viewModel.switchStorageMode(true)
-        advanceUntilIdle()
+        awaitCondition { settings.isExternalStorageEnabled.first() }
         viewModel.switchStorageMode(false)
-        advanceUntilIdle()
+        awaitCondition { !settings.isExternalStorageEnabled.first() }
         viewModel.switchStorageMode(true)
-        advanceUntilIdle()
+        awaitCondition { settings.isExternalStorageEnabled.first() && settings.getNotebookDirectory.first() == "/shared/Markor" }
 
         assertEquals(listOf("Markor"), fs.list("/shared".toPath()).map { it.name })
         assertEquals(listOf("Notebook"), fs.list("/private".toPath()).map { it.name })
@@ -84,5 +104,68 @@ class SettingsViewModelTest {
         viewModel.setNotebookDirectory("   ")
         advanceUntilIdle()
         assertEquals("/custom notes", settings.getNotebookDirectory.first())
+    }
+
+    @Test
+    fun themeModeThenPalette_withoutCollectors_preservesBothSelections() = runTest(dispatcher) {
+        val fs = FakeFileSystem()
+        val settings = InMemorySettingsRepository()
+        val files = FileRepository.createForTesting(settingsRepository = settings, fileSystem = fs)
+        val viewModel = SettingsViewModel(
+            settingsRepository = settings,
+            fileRepository = files,
+            sharedNotebookPath = "/shared/Markor",
+            privateNotebookPath = "/private/Notebook",
+        )
+
+        viewModel.setThemeMode(ThemeModeOption.DARK)
+        advanceUntilIdle()
+        viewModel.setThemePalette(ThemePaletteOption.BLUE)
+        advanceUntilIdle()
+
+        val theme = settings.getAppTheme.first()
+        kotlin.test.assertTrue("dark" in theme.lowercase(), "dark mode must survive palette change: $theme")
+        kotlin.test.assertTrue("blue" in theme.lowercase(), "palette must survive mode change: $theme")
+    }
+
+    @Test
+    fun switchStorageMode_normalizesPathsAndAbortsWhenDirectoryMissing() = runTest(dispatcher) {
+        val fs = FakeFileSystem()
+        val settings = InMemorySettingsRepository()
+        val files = FileRepository.createForTesting(
+            settingsRepository = settings,
+            defaultNotebookPath = "/private/Notebook",
+            fileSystem = fs,
+        )
+        val viewModel = SettingsViewModel(
+            settingsRepository = settings,
+            fileRepository = files,
+            sharedNotebookPath = "/shared/Markor",
+            privateNotebookPath = "/private/Notebook",
+        )
+
+        // Target path exists as a regular FILE — creation cannot produce a directory,
+        // so settings must not flip.
+        fs.createDirectories("/shared".toPath())
+        fs.write("/shared/Markor".toPath()) { writeUtf8("not a directory") }
+        val previousNotebook = settings.getNotebookDirectory.first()
+        viewModel.switchStorageMode(true)
+        advanceUntilIdle()
+        // Give the (real-thread) filesystem work time to finish — nothing must flip.
+        pumpRealTime()
+
+        assertEquals(false, settings.isExternalStorageEnabled.first(), "must not flip when target is not a directory")
+        assertEquals(previousNotebook, settings.getNotebookDirectory.first())
+
+        // Once the path is free, switching creates the directory and paths normalize cleanly.
+        fs.delete("/shared/Markor".toPath())
+        viewModel.switchStorageMode(true)
+        advanceUntilIdle()
+        awaitCondition { settings.isExternalStorageEnabled.first() }
+
+        assertEquals(true, settings.isExternalStorageEnabled.first())
+        awaitCondition { settings.getTodoFilePath.first() == "/shared/Markor/todo.txt" }
+        assertEquals("/shared/Markor/todo.txt", settings.getTodoFilePath.first())
+        assertEquals("/shared/Markor/quicknote.md", settings.getQuickNoteFilePath.first())
     }
 }

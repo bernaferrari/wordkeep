@@ -25,8 +25,8 @@ interface NoteMetadataDao {
     @Query("SELECT * FROM notes WHERE path = :path LIMIT 1")
     suspend fun getNoteByPath(path: String): NoteEntity?
 
-    @Query("UPDATE notes SET path = :newPath, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun updateNotePath(id: Long, newPath: String, updatedAt: Long)
+    @Query("UPDATE notes SET path = :newPath, title = :title, noteType = :noteType, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateNotePath(id: Long, newPath: String, title: String, noteType: String, updatedAt: Long)
 
     @Query("DELETE FROM notes WHERE path = :path")
     suspend fun deleteNoteByPath(path: String)
@@ -80,13 +80,15 @@ interface NoteMetadataDao {
     }
 
     @Transaction
-    suspend fun moveNotePath(oldPath: String, newPath: String) {
+    suspend fun moveNotePath(oldPath: String, newPath: String, nowMillis: Long) {
         if (oldPath == newPath) return
         val existing = getNoteByPath(oldPath) ?: return
         val conflicting = getNoteByPath(newPath)
         if (conflicting != null && conflicting.id != existing.id) {
             deleteNote(conflicting.id)
         }
-        updateNotePath(existing.id, newPath, existing.updatedAt)
+        val updatedTitle = if (existing.title == titleFromPath(oldPath)) titleFromPath(newPath) else existing.title
+        val updatedNoteType = NoteMetadataMapper.inferNoteType(newPath)
+        updateNotePath(existing.id, newPath, updatedTitle, updatedNoteType, nowMillis)
     }
 }

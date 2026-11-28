@@ -71,11 +71,25 @@ class EditorViewModel(
     private suspend fun resolveString(resource: StringResource, vararg args: Any): String =
         stringResolver(resource, args)
 
-    fun load(path: String) {
-        if (document != null) return
+    private var loadedSessionKey: String? = null
+
+    fun load(path: String, sessionId: Int = 0) {
+        val sessionKey = "$sessionId:$path"
+        if (loadedSessionKey == sessionKey && document != null) return
         viewModelScope.launch {
             writes.withLock {
-                if (document != null) return@withLock
+                if (loadedSessionKey == sessionKey && document != null) return@withLock
+                if (loadedSessionKey != sessionKey) {
+                    autosave?.cancel()
+                    autosave = null
+                    undoRedo.clear()
+                    conflictState = null
+                    document = null
+                    noteColor = null
+                    isArchived = false
+                    isLoading = true
+                    loadedSessionKey = sessionKey
+                }
                 try {
                     documentRepository.loadDocument(path.toPath())?.let { loaded ->
                         content = TextFieldValue(loaded.content)
@@ -103,6 +117,7 @@ class EditorViewModel(
                     throw error
                 } catch (_: Exception) {
                     document = null
+                    loadedSessionKey = null
                 } finally {
                     isLoading = false
                 }
@@ -272,6 +287,7 @@ class EditorViewModel(
         val diskDocument = conflict.diskDocument
         autosave?.cancel()
         autosave = null
+        undoRedo.clear()
         document = diskDocument
         content = TextFieldValue(diskDocument.content)
         titleInput = diskDocument.title.ifBlank { com.bernaferrari.wordkeep.data.local.db.titleFromPath(diskDocument.path.toString()) }
@@ -325,16 +341,18 @@ class EditorViewModel(
         }
     }
 
-    suspend fun setArchived(archived: Boolean) {
-        writes.withLock {
-            val path = document?.path?.toString() ?: return@withLock
+    suspend fun setArchived(archived: Boolean): Boolean {
+        return writes.withLock {
+            val path = document?.path?.toString() ?: return@withLock false
             try {
                 metadataRepository.setArchived(path, archived)
                 isArchived = archived
+                true
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 messageManager.error(resolveString(Res.string.failed_to_save))
+                false
             }
         }
     }

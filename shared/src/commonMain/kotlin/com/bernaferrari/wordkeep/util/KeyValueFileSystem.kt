@@ -69,6 +69,24 @@ internal class KeyValueFileSystem(
     private var cachedIndex: FsIndex? = null
 
     init {
+        val booted = runCatching {
+            bootFromStorage(seedDirectories)
+        }
+        if (booted.isFailure) {
+            // Restricted/throwing storage (private browsing, quota errors): fall back to an
+            // in-memory seed index so the app still boots instead of crashing.
+            cachedRawIndex = null
+            cachedIndex = FsIndex(
+                revision = 1L,
+                directories = seedDirectories
+                    .map(::normalizePathString)
+                    .filter { it != "/" }
+                    .toSet(),
+            )
+        }
+    }
+
+    private fun bootFromStorage(seedDirectories: Set<String>) {
         val rawIndex = store.getString(INDEX_KEY)
         if (rawIndex.isNullOrBlank()) {
             val legacyRaw = store.getString(LEGACY_V1_KEY)
@@ -120,7 +138,9 @@ internal class KeyValueFileSystem(
     }
 
     private fun readIndex(): FsIndex {
-        val raw = store.getString(INDEX_KEY)
+        val raw = runCatching { store.getString(INDEX_KEY) }.getOrElse {
+            return cachedIndex ?: FsIndex()
+        }
         if (raw != null && raw == cachedRawIndex && cachedIndex != null) return cachedIndex!!
         val decoded = raw?.let {
             runCatching { json.decodeFromString<FsIndex>(it) }.getOrNull()
@@ -137,6 +157,12 @@ internal class KeyValueFileSystem(
         cachedIndex = index
     }
 
+    private fun decodeBlob(raw: String, path: Path): ByteArray = try {
+        Base64.decode(raw)
+    } catch (e: IllegalArgumentException) {
+        throw IOException("Corrupted blob for file: $path", e)
+    }
+
     private fun setStorageString(key: String, value: String) {
         try {
             store.setString(key, value)
@@ -148,7 +174,7 @@ internal class KeyValueFileSystem(
     }
 
     private fun readLockRecord(): FsLockRecord? {
-        val raw = store.getString(LOCK_KEY) ?: return null
+        val raw = runCatching { store.getString(LOCK_KEY) }.getOrNull() ?: return null
         return runCatching { json.decodeFromString<FsLockRecord>(raw) }.getOrNull()
     }
 
@@ -202,7 +228,7 @@ internal class KeyValueFileSystem(
         val finalBytes = if (append && existing != null) {
             val existingRaw = store.getString(existing.blobKey)
                 ?: throw FileNotFoundException("Missing blob for file: $path")
-            Base64.decode(existingRaw) + bytes
+            decodeBlob(existingRaw, path) + bytes
         } else {
             bytes
         }
@@ -315,7 +341,7 @@ internal class KeyValueFileSystem(
         if (normalized == "/" || normalized in index.directories) throw IOException("Is a directory: $file")
         val entry = index.files[normalized] ?: throw FileNotFoundException("No such file: $file")
         val raw = store.getString(entry.blobKey) ?: throw FileNotFoundException("Missing blob for file: $file")
-        return Buffer().apply { write(Base64.decode(raw)) }
+        return Buffer().apply { write(decodeBlob(raw, file)) }
     }
 
     override fun sink(file: Path, mustCreate: Boolean): Sink {
@@ -342,7 +368,7 @@ internal class KeyValueFileSystem(
         val raw = store.getString(entry.blobKey) ?: throw FileNotFoundException("Missing blob for file: $file")
         return InMemoryPersistingFileHandle(
             readWrite = false,
-            initialBytes = Base64.decode(raw),
+            initialBytes = decodeBlob(raw, file),
         ) {}
     }
 
@@ -353,7 +379,7 @@ internal class KeyValueFileSystem(
         val initialBytes = existing?.let { entry ->
             val raw = store.getString(entry.blobKey)
                 ?: throw FileNotFoundException("Missing blob for file: $file")
-            Base64.decode(raw)
+            decodeBlob(raw, file)
         } ?: ByteArray(0)
         var pendingMustCreate = mustCreate
         return InMemoryPersistingFileHandle(

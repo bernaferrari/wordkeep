@@ -6,6 +6,7 @@ import okio.Path
 import androidx.core.content.FileProvider
 import com.bernaferrari.wordkeep.data.repository.sanitizeSingleFileName
 import com.bernaferrari.wordkeep.data.repository.zipArchiveNameFor
+import android.net.Uri
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -14,12 +15,33 @@ import org.koin.core.annotation.Single
 
 @Single(binds = [ShareService::class])
 class AndroidShareService(@Provided private val context: Context) : ShareService {
+    private val authority: String get() = "${context.packageName}.provider"
+
+    private fun uriForFile(file: File): Uri = try {
+        FileProvider.getUriForFile(context, authority, file)
+    } catch (_: IllegalArgumentException) {
+        // Custom directories outside provider roots — copy into cache and share the copy.
+        val cachePath = File(context.cacheDir, "shared_files")
+        cachePath.mkdirs()
+        val safeName = File(sanitizeSingleFileName(file.name)).name.ifBlank { "shared_file" }
+        val copy = File(cachePath, safeName)
+        file.copyTo(copy, overwrite = true)
+        FileProvider.getUriForFile(context, authority, copy)
+    }
+
+    private fun mimeTypeFor(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
+        "md", "markdown" -> "text/markdown"
+        "html", "htm" -> "text/html"
+        "zip" -> "application/zip"
+        else -> "text/plain"
+    }
     override fun shareFile(path: Path, title: String?) {
         val file = File(path.toString())
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        
+        require(file.exists() && file.isFile) { "Cannot share missing or non-file path: $path" }
+        val uri = uriForFile(file)
+
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain" // Or detect mime type
+            type = mimeTypeFor(file.name)
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -47,7 +69,7 @@ class AndroidShareService(@Provided private val context: Context) : ShareService
         val file = File(cachePath, safeFileName)
         file.writeBytes(content)
         
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val uri = uriForFile(file)
          val intent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -61,8 +83,9 @@ class AndroidShareService(@Provided private val context: Context) : ShareService
     
     override fun shareMarkdownWithAssets(markdownPath: Path, assetsFolderPath: Path, title: String?) {
         val markdownFile = File(markdownPath.toString())
+        require(markdownFile.exists() && markdownFile.isFile) { "Cannot share missing or non-file path: $markdownPath" }
         val assetsFolder = File(assetsFolderPath.toString())
-        
+
         // Create zip file in cache
         val cachePath = File(context.cacheDir, "shared_files")
         cachePath.mkdirs()
@@ -92,7 +115,7 @@ class AndroidShareService(@Provided private val context: Context) : ShareService
             }
             
             // Share the zip
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", zipFile)
+            val uri = uriForFile(zipFile)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/zip"
                 putExtra(Intent.EXTRA_STREAM, uri)

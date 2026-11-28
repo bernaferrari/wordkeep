@@ -77,39 +77,41 @@ fun FileActionSheet(
                 onClick = onRename
             )
 
-            ActionItem(
-                icon = MaterialSymbols.Filled.Share,
-                label = stringResource(Res.string.share),
-                onClick = onShare
-            )
-
-            ActionItem(
-                icon = MaterialSymbols.Filled.PushPin,
-                label = stringResource(if (isPinned) Res.string.unpin else Res.string.pin),
-                onClick = onTogglePin
-            )
-
-            ActionItem(
-                icon = if (isFavorite) MaterialSymbols.Filled.Star else MaterialSymbols.Outlined.Star,
-                label = stringResource(
-                    if (isFavorite) Res.string.remove_from_favorites else Res.string.add_to_favorites
-                ),
-                onClick = onToggleFavorite
-            )
-
-            ActionItem(
-                icon = MaterialSymbols.AutoMirrored.Filled.Label,
-                label = stringResource(Res.string.labels),
-                onClick = onEditLabels
-            )
-
-            // Manage Assets - only show if file has assets
-            if (hasAssets && onManageAssets != null) {
+            if (!file.isDirectory) {
                 ActionItem(
-                    icon = MaterialSymbols.Filled.Image,
-                    label = stringResource(Res.string.manage_images),
-                    onClick = onManageAssets
+                    icon = MaterialSymbols.Filled.Share,
+                    label = stringResource(Res.string.share),
+                    onClick = onShare
                 )
+
+                ActionItem(
+                    icon = MaterialSymbols.Filled.PushPin,
+                    label = stringResource(if (isPinned) Res.string.unpin else Res.string.pin),
+                    onClick = onTogglePin
+                )
+
+                ActionItem(
+                    icon = if (isFavorite) MaterialSymbols.Filled.Star else MaterialSymbols.Outlined.Star,
+                    label = stringResource(
+                        if (isFavorite) Res.string.remove_from_favorites else Res.string.add_to_favorites
+                    ),
+                    onClick = onToggleFavorite
+                )
+
+                ActionItem(
+                    icon = MaterialSymbols.AutoMirrored.Filled.Label,
+                    label = stringResource(Res.string.labels),
+                    onClick = onEditLabels
+                )
+
+                // Manage Assets - only show if file has assets
+                if (hasAssets && onManageAssets != null) {
+                    ActionItem(
+                        icon = MaterialSymbols.Filled.Image,
+                        label = stringResource(Res.string.manage_images),
+                        onClick = onManageAssets
+                    )
+                }
             }
 
             ActionItem(

@@ -8,6 +8,7 @@ import com.bernaferrari.wordkeep.domain.repository.IFileRepository
 import com.bernaferrari.wordkeep.ui.theme.ThemePaletteOption
 import com.bernaferrari.wordkeep.ui.theme.resolveThemePalette
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -121,14 +122,16 @@ class SettingsViewModel(
 
     fun setThemeMode(mode: ThemeModeOption) {
         viewModelScope.launch {
-            val palette = themePalette.value
+            // Read the persisted theme rather than the WhileSubscribed flow, which
+            // resets to defaults when collectors are inactive.
+            val (palette, _) = parseThemeSelection(settingsRepository.getAppTheme.first())
             settingsRepository.setAppTheme("${palette.token} ${mode.token}")
         }
     }
 
     fun setThemePalette(palette: ThemePaletteOption) {
         viewModelScope.launch {
-            val mode = themeMode.value
+            val (_, mode) = parseThemeSelection(settingsRepository.getAppTheme.first())
             settingsRepository.setAppTheme("${palette.token} ${mode.token}")
         }
     }
@@ -139,14 +142,17 @@ class SettingsViewModel(
             val notebookPath = notebookDir.toPath()
             val parent = notebookPath.parent ?: notebookPath
 
-            settingsRepository.setExternalStorageEnabled(useSharedStorage)
-            settingsRepository.setNotebookDirectory(notebookDir)
-            settingsRepository.setTodoFilePath("$notebookDir/todo.txt")
-            settingsRepository.setQuickNoteFilePath("$notebookDir/quicknote.md")
-
+            // Ensure the target notebook directory exists BEFORE flipping settings —
+            // abort without changing anything if it cannot be created.
             if (fileRepository.getFileInfo(notebookPath) == null) {
                 fileRepository.createDirectory(parent, notebookPath.name)
             }
+            if (fileRepository.getFileInfo(notebookPath)?.isDirectory != true) return@launch
+
+            settingsRepository.setExternalStorageEnabled(useSharedStorage)
+            settingsRepository.setNotebookDirectory(notebookDir)
+            settingsRepository.setTodoFilePath((notebookPath / "todo.txt").toString())
+            settingsRepository.setQuickNoteFilePath((notebookPath / "quicknote.md").toString())
         }
     }
 

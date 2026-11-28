@@ -60,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -145,9 +146,12 @@ fun MainScreen(
     var noteDialogAutoKeyboard by rememberSaveable { mutableStateOf(false) }
     var retainedNoteDialogPath by remember { mutableStateOf<String?>(null) }
     var retainedNoteDialogAutoKeyboard by remember { mutableStateOf(false) }
+    var noteDialogSessionId by rememberSaveable { mutableIntStateOf(0) }
+    var retainedNoteDialogSessionId by remember { mutableIntStateOf(0) }
     if (noteDialogPath != null) {
         retainedNoteDialogPath = noteDialogPath
         retainedNoteDialogAutoKeyboard = noteDialogAutoKeyboard
+        retainedNoteDialogSessionId = noteDialogSessionId
     }
     val isNoteDialogVisible = noteDialogPath != null
 
@@ -157,6 +161,7 @@ fun MainScreen(
         if (adaptiveInfo.isLargeScreen) {
             sourceBounds = cardCoordinates[SharedTransitionKeys.fileCard(path)]
                 ?.takeIf { it.isAttached }?.boundsInRoot()?.takeUnless { it.isEmpty }
+            noteDialogSessionId++
             noteDialogPath = path
             noteDialogAutoKeyboard = autoOpenKeyboard
         } else {
@@ -284,6 +289,7 @@ fun MainScreen(
                     sourceBounds = sourceBounds,
                     expansion = { expansion.value },
                     openKeyboardOnStart = retainedNoteDialogAutoKeyboard,
+                    sessionId = retainedNoteDialogSessionId,
                     onDismiss = {
                         noteDialogPath = null
                         noteDialogAutoKeyboard = false

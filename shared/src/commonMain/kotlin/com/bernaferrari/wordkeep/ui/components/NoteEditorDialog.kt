@@ -39,9 +39,10 @@ fun NoteEditorDialog(
     sourceBounds: Rect?,
     expansion: () -> Float,
     openKeyboardOnStart: Boolean = false,
+    sessionId: Int = 0,
     onDismiss: () -> Unit,
 ) {
-    var dismissHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var dismissHandler by remember(filePath, sessionId) { mutableStateOf<(() -> Unit)?>(null) }
     var dialogBounds by remember { mutableStateOf<Rect?>(null) }
 
     Box(
@@ -108,8 +109,9 @@ fun NoteEditorDialog(
                         openKeyboardOnStart = openKeyboardOnStart,
                         onNavigateBack = onDismiss,
                         embeddedInDialog = true,
+                        sessionId = sessionId,
                         onRegisterDismissHandler = { dismissHandler = it },
-                        viewModel = koinViewModel(key = filePath),
+                        viewModel = koinViewModel(key = "note_editor_dialog"),
                     )
                 }
             }

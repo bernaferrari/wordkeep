@@ -15,6 +15,9 @@ import org.koin.core.annotation.Single
 
 fun createDataStore(producePath: () -> String): DataStore<Preferences> {
     return PreferenceDataStoreFactory.createWithPath(
+        corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
+            androidx.datastore.preferences.core.emptyPreferences()
+        },
         produceFile = { producePath().toPath() }
     )
 }

@@ -31,7 +31,7 @@ class ZipWriter(
      * Add a file to the ZIP.
      */
     fun addFile(name: String, filePath: Path) {
-        if (!fileSystem.exists(filePath)) return
+        if (fileSystem.metadataOrNull(filePath)?.isRegularFile != true) return
 
         val data = fileSystem.read(filePath) { readByteArray() }
         val modTime = try {
@@ -70,16 +70,16 @@ class ZipWriter(
         try {
             fileSystem.listRecursively(directoryPath).forEach { path ->
                 try {
-                    if (fileSystem.metadata(path).isRegularFile) {
-                        val dirPathStr = directoryPath.toString()
-                        val pathStr = path.toString()
-                        val relativePath = if (pathStr.startsWith(dirPathStr)) {
-                            pathStr.removePrefix(dirPathStr).removePrefix("/")
+                    if (fileSystem.metadataOrNull(path)?.isRegularFile == true) {
+                        val dirPathStr = directoryPath.toString().replace('\\', '/').trimEnd('/')
+                        val pathStr = path.toString().replace('\\', '/').trimEnd('/')
+                        val relativePath = if (pathStr.startsWith("$dirPathStr/")) {
+                            pathStr.removePrefix("$dirPathStr/")
                         } else {
                             path.name
                         }
                         val zipPath =
-                            if (basePath.isNotEmpty()) "$basePath/$relativePath" else relativePath
+                            if (basePath.isNotEmpty()) "${basePath.trimEnd('/')}/$relativePath" else relativePath
                         addFile(zipPath, path)
                     }
                 } catch (e: Exception) {

@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,8 @@ fun ExportDialog(
     userMessageManager: UserMessageManager = koinInject()
 ) {
     var isExporting by remember { mutableStateOf(false) }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentOnShareMarkdown by rememberUpdatedState(onShareMarkdown)
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     val shareMarkdownTitle = stringResource(Res.string.share_as_markdown)
@@ -101,6 +104,7 @@ fun ExportDialog(
                 subtitle = shareMarkdownDescription,
                 icon = MaterialSymbols.Filled.Description,
                 onClick = {
+                    if (isExporting) return@ExportOption
                     scope.launch {
                         isExporting = true
                         try {
@@ -110,7 +114,11 @@ fun ExportDialog(
                                 title = shareMarkdownTitle,
                                 mimeType = "text/markdown"
                             )
-                            onShareMarkdown()
+                            currentOnShareMarkdown()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            userMessageManager.error("Export failed: ${e.message}")
                         } finally {
                             isExporting = false
                         }
@@ -122,11 +130,16 @@ fun ExportDialog(
                 subtitle = shareTextDescription,
                 icon = MaterialSymbols.AutoMirrored.Filled.TextSnippet,
                 onClick = {
+                    if (isExporting) return@ExportOption
                     scope.launch {
                         isExporting = true
                         try {
                             shareService.shareText(markdownContent, shareTextLabel)
-                            onDismiss()
+                            currentOnDismiss()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            userMessageManager.error("Export failed: ${e.message}")
                         } finally {
                             isExporting = false
                         }

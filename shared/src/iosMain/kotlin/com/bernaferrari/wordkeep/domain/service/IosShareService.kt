@@ -105,26 +105,41 @@ class IosShareService : ShareService {
     }
 
     private fun shareItems(items: List<Any>, title: String?) {
-        val viewController = IosPlatformHolder.rootViewController ?: getCurrentViewController() ?: run {
-            println("ShareService: No view controller available")
-            return
+        val present = {
+            val root = IosPlatformHolder.rootViewController ?: getCurrentViewController()
+            val viewController = root?.let { topMostViewController(it) }
+            if (viewController == null) {
+                println("ShareService: No view controller available")
+            } else {
+                val activityViewController = UIActivityViewController(
+                    activityItems = items,
+                    applicationActivities = null
+                )
+
+                activityViewController.popoverPresentationController?.let { popover ->
+                    popover.sourceView = viewController.view
+                    popover.sourceRect = viewController.view.bounds
+                }
+
+                viewController.presentViewController(
+                    activityViewController,
+                    animated = true,
+                    completion = null
+                )
+            }
         }
-
-        val activityViewController = UIActivityViewController(
-            activityItems = items,
-            applicationActivities = null
-        )
-
-        activityViewController.popoverPresentationController?.let { popover ->
-            popover.sourceView = viewController.view
-            popover.sourceRect = viewController.view.bounds
+        if (platform.Foundation.NSThread.isMainThread) {
+            present()
+        } else {
+            platform.darwin.dispatch_async(platform.darwin.dispatch_get_main_queue()) { present() }
         }
+    }
 
-        viewController.presentViewController(
-            activityViewController,
-            animated = true,
-            completion = null
-        )
+    private fun topMostViewController(root: UIViewController): UIViewController {
+        var current = root
+        while (true) {
+            current = current.presentedViewController ?: return current
+        }
     }
 
     private fun getCurrentViewController(): UIViewController? {

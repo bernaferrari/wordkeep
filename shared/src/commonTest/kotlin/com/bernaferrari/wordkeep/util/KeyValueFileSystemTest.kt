@@ -245,6 +245,34 @@ class KeyValueFileSystemTest {
         }
     }
 
+    @Test
+    fun init_survivesRestrictedStorageAndBootsWithSeedDirectories() {
+        val store = MemoryKeyValueStore()
+        store.failWrites = true
+        store.failReads = true
+
+        val fs = createFileSystem(store)
+
+        // Boot must not throw; seed directory is visible via the in-memory fallback index.
+        assertTrue(fs.exists("/Notebook".toPath()) || fs.list("/".toPath()).any { it.name == "Notebook" })
+    }
+
+    @Test
+    fun corruptBase64Blob_throwsIOExceptionNotIllegalArgument() {
+        val store = MemoryKeyValueStore()
+        val fs = createFileSystem(store)
+        val path = "/Notebook/note.md".toPath()
+        fs.writeText(path, "hello")
+
+        // Corrupt the blob contents behind the index's back.
+        val blobKey = store.blobKeys().single()
+        store.setRaw(blobKey, "!!!not-valid-base64!!!")
+
+        assertFailsWith<IOException> {
+            fs.readText(path)
+        }
+    }
+
     private fun createFileSystem(store: MemoryKeyValueStore): FileSystem =
         KeyValueFileSystem(store = store, clock = { 1_000L })
 
@@ -263,13 +291,17 @@ class KeyValueFileSystemTest {
     private fun FileSystem.readText(path: Path): String = read(path) { readUtf8() }
 }
 
+private class RestrictedStorageException : Exception("Simulated restricted storage")
+
 private class MemoryKeyValueStore : KeyValueStore {
     private val values = mutableMapOf<String, String>()
     private val reads = mutableMapOf<String, Int>()
     private val writes = mutableMapOf<String, Int>()
     var failWrites = false
+    var failReads = false
 
     override fun getString(key: String): String? {
+        if (failReads) throw RestrictedStorageException()
         reads[key] = (reads[key] ?: 0) + 1
         return values[key]
     }
@@ -282,6 +314,10 @@ private class MemoryKeyValueStore : KeyValueStore {
 
     override fun remove(key: String) {
         values.remove(key)
+    }
+
+    fun setRaw(key: String, value: String) {
+        values[key] = value
     }
 
     fun resetTracking() {

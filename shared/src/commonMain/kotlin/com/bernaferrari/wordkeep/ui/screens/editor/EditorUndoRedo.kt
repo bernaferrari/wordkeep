@@ -50,6 +50,7 @@ internal class EditorUndoRedoState(
         debounceJob = null
         if (undoStack.isEmpty()) return null
         redoStack.add(current)
+        if (redoStack.size > MAX_STACK_SIZE) redoStack.removeAt(0)
         return undoStack.removeAt(undoStack.lastIndex)
     }
 
@@ -58,7 +59,15 @@ internal class EditorUndoRedoState(
         debounceJob = null
         if (redoStack.isEmpty()) return null
         undoStack.add(current)
+        if (undoStack.size > MAX_STACK_SIZE) undoStack.removeAt(0)
         return redoStack.removeAt(redoStack.lastIndex)
+    }
+
+    fun clear() {
+        debounceJob?.cancel()
+        debounceJob = null
+        undoStack.clear()
+        redoStack.clear()
     }
 
     private companion object {

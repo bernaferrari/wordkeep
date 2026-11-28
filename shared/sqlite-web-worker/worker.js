@@ -149,13 +149,13 @@ const commandMap = {
 
 function handleMessage(e) {
     const requestMsg = e.data;
-    if (!Object.hasOwn(requestMsg, 'data') && requestMsg.data == null) {
+    if (!requestMsg || !Object.hasOwn(requestMsg, 'data') || requestMsg.data == null) {
         postMessage(
-            {'id': requestMsg.id, 'error': "Invalid request, missing 'data'."}
+            {'id': requestMsg && requestMsg.id, 'error': "Invalid request, missing 'data'."}
         );
         return;
     }
-    if (!Object.hasOwn(requestMsg.data, 'cmd') && requestMsg.data.cmd == null) {
+    if (!Object.hasOwn(requestMsg.data, 'cmd') || requestMsg.data.cmd == null) {
         postMessage(
             {'id': requestMsg.id, 'error': "Invalid request, missing 'cmd'."}
         );
@@ -173,8 +173,11 @@ function handleMessage(e) {
 }
 
 const messageQueue = [];
+let initError = null;
 onmessage = (e) => {
-    if (!sqlite3) {
+    if (initError != null) {
+        postMessage({'id': e.data && e.data.id, 'error': initError});
+    } else if (!sqlite3) {
         messageQueue.push(e);
     } else {
         handleMessage(e);
@@ -185,5 +188,11 @@ sqlite3InitModule().then(instance => {
     sqlite3 = instance;
     while (messageQueue.length > 0) {
         handleMessage(messageQueue.shift());
+    }
+}).catch(err => {
+    initError = (err && err.message) ? err.message : String(err);
+    while (messageQueue.length > 0) {
+        const queued = messageQueue.shift();
+        postMessage({'id': queued.data && queued.data.id, 'error': initError});
     }
 });

@@ -204,24 +204,39 @@ class FileBrowserViewModel(
         onCreated: ((Path) -> Unit)? = null
     ) {
         viewModelScope.launch {
-            if (currentPathString == null) currentPathString = parent.toString()
-            operations.createFile(parent, name)?.let { onCreated?.invoke(it) }
-            refreshFiles()
+            try {
+                if (currentPathString == null) currentPathString = parent.toString()
+                operations.createFile(parent, name)?.let { onCreated?.invoke(it) }
+                refreshFiles()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 
     fun createNewFolder(parent: Path, name: String) {
         viewModelScope.launch {
-            if (currentPathString == null) currentPathString = parent.toString()
-            operations.createFolder(parent, name)
-            refreshFiles()
+            try {
+                if (currentPathString == null) currentPathString = parent.toString()
+                operations.createFolder(parent, name)
+                refreshFiles()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 
     fun renameFile(path: Path, newName: String) {
         viewModelScope.launch {
-            operations.renameFile(path, newName)
-            refreshFiles()
+            try {
+                operations.renameFile(path, newName)
+                refreshFiles()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -244,7 +259,14 @@ class FileBrowserViewModel(
     }
 
     fun toggleFavorite(path: String) {
-        viewModelScope.launch { favoritesRepository.toggleFavorite(path) }
+        viewModelScope.launch {
+            try {
+                favoritesRepository.toggleFavorite(path)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun toggleFavoriteForSelected() {
@@ -252,8 +274,13 @@ class FileBrowserViewModel(
         if (paths.isEmpty()) return
         val removeFromFavorites = paths.all(favorites.value::contains)
         viewModelScope.launch {
-            paths.forEach { path ->
-                if (removeFromFavorites) favoritesRepository.removeFavorite(path) else favoritesRepository.addFavorite(path)
+            try {
+                paths.forEach { path ->
+                    if (removeFromFavorites) favoritesRepository.removeFavorite(path) else favoritesRepository.addFavorite(path)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
         }
     }
@@ -261,18 +288,42 @@ class FileBrowserViewModel(
     fun isFavorite(path: String): Boolean = favorites.value.contains(path)
 
     fun recordFileAccess(path: String) {
-        viewModelScope.launch { favoritesRepository.recordFileAccess(path) }
+        viewModelScope.launch {
+            try {
+                favoritesRepository.recordFileAccess(path)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun setFilterMode(mode: FileFilterMode) {
+        if (mode != _filterMode.value) {
+            // Prevent non-trash selected items from being permanently deleted
+            // after switching to the trash filter tab.
+            clearSelection()
+        }
         _filterMode.value = mode
-        viewModelScope.launch { refreshFiles() }
+        viewModelScope.launch {
+            try {
+                refreshFiles()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun setSortOrder(order: FileSortOrder) {
         viewModelScope.launch {
-            settingsRepository.setFileBrowserSortOrder(order)
-            refreshFiles()
+            try {
+                settingsRepository.setFileBrowserSortOrder(order)
+                refreshFiles()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 

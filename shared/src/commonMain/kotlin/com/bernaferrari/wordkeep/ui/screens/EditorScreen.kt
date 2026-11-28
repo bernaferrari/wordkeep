@@ -16,6 +16,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import markor.shared.generated.resources.Res
 import markor.shared.generated.resources.failed_to_load_document_with_arg
+import markor.shared.generated.resources.failed_to_save
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +37,7 @@ import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
 import com.bernaferrari.wordkeep.domain.service.PickedImage
 import com.bernaferrari.wordkeep.domain.service.ShareService
 import com.bernaferrari.wordkeep.ui.components.EditorAction
+import com.bernaferrari.wordkeep.ui.components.UserMessageManager
 import com.bernaferrari.wordkeep.ui.components.FormatToolbar
 import com.bernaferrari.wordkeep.ui.components.detectSlashCommand
 import com.bernaferrari.wordkeep.ui.components.parseOutline
@@ -79,6 +82,7 @@ fun EditorScreen(
     onNavigateBack: () -> Unit,
     openKeyboardOnStart: Boolean = false,
     embeddedInDialog: Boolean = false,
+    sessionId: Int = 0,
     onRegisterDismissHandler: ((() -> Unit) -> Unit)? = null,
     viewModel: EditorViewModel = koinViewModel(key = filePath),
     shareService: ShareService = koinInject(),
@@ -92,26 +96,27 @@ fun EditorScreen(
     val scope = rememberCoroutineScope()
     val undoRedo = viewModel.undoRedo
 
-    var isPreviewMode by remember(filePath) { mutableStateOf(false) }
+    var isPreviewMode by remember(filePath, sessionId) { mutableStateOf(false) }
     val document = viewModel.document
     val activeFilePath = document?.path?.toString() ?: filePath
     val content = viewModel.content
     val titleInput = if (document == null) com.bernaferrari.wordkeep.data.local.db.titleFromPath(filePath)
     else viewModel.titleInput
-    var initialAutoFocusConsumed by remember(filePath) { mutableStateOf(false) }
+    var initialAutoFocusConsumed by remember(filePath, sessionId) { mutableStateOf(false) }
     var editorFocusNonce by remember { mutableIntStateOf(0) }
-    var isFocusMode by remember(filePath) { mutableStateOf(false) }
+    var isFocusMode by remember(filePath, sessionId) { mutableStateOf(false) }
 
-    var showSearchDialog by remember(filePath) { mutableStateOf(false) }
-    var showExportDialog by remember(filePath) { mutableStateOf(false) }
-    var showOutlinePanel by remember(filePath) { mutableStateOf(false) }
-    var showDocumentInfoDialog by remember(filePath) { mutableStateOf(false) }
-    var showColorSheet by remember(filePath) { mutableStateOf(false) }
+    var showSearchDialog by remember(filePath, sessionId) { mutableStateOf(false) }
+    var showExportDialog by remember(filePath, sessionId) { mutableStateOf(false) }
+    var showOutlinePanel by remember(filePath, sessionId) { mutableStateOf(false) }
+    var showDocumentInfoDialog by remember(filePath, sessionId) { mutableStateOf(false) }
+    var showColorSheet by remember(filePath, sessionId) { mutableStateOf(false) }
 
     val noteColor = viewModel.noteColor
     val isArchived = viewModel.isArchived
     val assetManager: IAssetRepository = koinInject()
-    var pendingImageInsert by remember { mutableStateOf<PickedImage?>(null) }
+    val userMessageManager: UserMessageManager = koinInject()
+    var pendingImageInsert by remember(filePath, sessionId) { mutableStateOf<PickedImage?>(null) }
     val launchImagePicker = rememberImagePickerLauncher { pendingImageInsert = it }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -124,7 +129,7 @@ fun EditorScreen(
     }
 
     val navigateBack by rememberUpdatedState(onNavigateBack)
-    DisposableEffect(onRegisterDismissHandler) {
+    DisposableEffect(onRegisterDismissHandler, viewModel, filePath, sessionId) {
         onRegisterDismissHandler?.invoke {
             scope.launch {
                 if (viewModel.save(commitTitle = true)) navigateBack()
@@ -139,16 +144,19 @@ fun EditorScreen(
         }
     }
 
-    LaunchedEffect(filePath) { viewModel.load(filePath) }
+    LaunchedEffect(filePath, sessionId) { viewModel.load(filePath, sessionId) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.flushOnStop() }
 
     LaunchedEffect(pendingImageInsert) {
         val image = pendingImageInsert ?: return@LaunchedEffect
         pendingImageInsert = null
+        if (viewModel.conflictState != null) return@LaunchedEffect
         val relativePath = assetManager.addImage(activeFilePath.toPath(), image.data, image.fileName)
         if (relativePath != null) {
             undoRedo.pushImmediate(viewModel.content)
             viewModel.updateContent(insertAtCursor(viewModel.content, "![]($relativePath)", ""))
+        } else {
+            userMessageManager.error(getString(Res.string.failed_to_save))
         }
     }
 
@@ -196,6 +204,7 @@ fun EditorScreen(
                 scrollBehavior = scrollBehavior,
                 isPreviewMode = isPreviewMode,
                 canUndo = !isPreviewMode && viewModel.conflictState == null && undoRedo.undoStack.isNotEmpty(),
+                canFindReplace = !isPreviewMode && viewModel.conflictState == null,
                 canRedo = !isPreviewMode && viewModel.conflictState == null && undoRedo.redoStack.isNotEmpty(),
                 hasOutline = outlineItems.isNotEmpty(),
                 isFocusMode = isFocusMode,
@@ -217,8 +226,7 @@ fun EditorScreen(
                 onArchive = {
                     scope.launch {
                         if (viewModel.save(commitTitle = true)) {
-                            viewModel.setArchived(!isArchived)
-                            navigateBack()
+                            if (viewModel.setArchived(!isArchived)) navigateBack()
                         }
                     }
                 },
@@ -282,7 +290,7 @@ fun EditorScreen(
                 editorFontSize = editorFontSize,
                 wordWrap = wordWrap,
                 autoFormat = autoFormat,
-                editable = document != null,
+                editable = document != null && viewModel.conflictState == null,
                 surfaceColor = editorContentSurfaceColor,
                 noteAccentColor = noteColor?.let(::Color),
                 isFocusMode = isFocusMode,

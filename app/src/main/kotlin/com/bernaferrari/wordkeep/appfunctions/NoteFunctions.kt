@@ -185,7 +185,7 @@ abstract class NoteFunctions : AppFunctionService(), KoinComponent {
         val body = preview ?: fileRepository.readText(path).orEmpty().take(MAX_PREVIEW_LENGTH)
         return Note(
             id = path.toString(),
-            title = name.substringBeforeLast("."),
+            title = com.bernaferrari.wordkeep.data.local.db.titleFromPath(path.toString()),
             content = body,
         )
     }

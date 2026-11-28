@@ -154,7 +154,7 @@ fun FileBrowserContent(
 ) {
     var currentPath by rememberSaveable { mutableStateOf<String?>(null) }
     var rootPath by rememberSaveable { mutableStateOf<String?>(null) }
-    fun normalizePath(path: String?): String? = path?.trimEnd('/')
+    fun normalizePath(path: String?): String? = path?.trimEnd('/')?.ifEmpty { "/" }
     val files by viewModel.files.collectAsState()
     val selectedFiles by viewModel.selectedFiles.collectAsState()
     val isSelectionMode by viewModel.isSelectionMode.collectAsState()
@@ -195,6 +195,8 @@ fun FileBrowserContent(
                 val assets = assetManager.hasAssetsFolder(path)
                 val text = try {
                     platformFileSystem.read(path) { readUtf8() }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     ""
                 }
@@ -448,8 +450,9 @@ fun FileBrowserContent(
             }
 
             root == null -> currentPath = parent
-            parent.length < root.length || !parent.startsWith(root) -> currentPath = root
-            else -> currentPath = parent
+            root == "/" -> if (parent.startsWith("/")) currentPath = parent else currentPath = root
+            parent == root || parent.startsWith("$root/") -> currentPath = parent
+            else -> currentPath = root
         }
     }
 
@@ -633,7 +636,7 @@ fun FileBrowserContent(
                         verticalItemSpacing = 12.dp,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(visibleFiles) { _, file ->
+                        itemsIndexed(visibleFiles, key = { _, file -> file.path.toString() }) { _, file ->
                             val isSelected = selectedFiles.contains(file.path)
                             val isFavorite = favorites.contains(file.path.toString())
                             Box {
@@ -681,7 +684,7 @@ fun FileBrowserContent(
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(visibleFiles) { index, file ->
+                        itemsIndexed(visibleFiles, key = { _, file -> file.path.toString() }) { index, file ->
                             val isSelected = selectedFiles.contains(file.path)
                             val isFavorite = favorites.contains(file.path.toString())
                             // Wrap with swipe actions (not in selection mode)

@@ -74,4 +74,47 @@ class ZipWriterJvmTest {
         assertFalse(fs.exists("/archive.zip".toPath()))
     }
 
+    @Test
+    fun addFile_ignoresDirectoriesGracefully() {
+        val fs = FakeFileSystem()
+        fs.createDirectories("/data/folder".toPath())
+        fs.write("/data/file.txt".toPath()) { writeUtf8("content") }
+
+        val zipBytes = ZipWriter(outputPath = null, fileSystem = fs).apply {
+            addFile("folder", "/data/folder".toPath())
+            addFile("file.txt", "/data/file.txt".toPath())
+        }.toByteArray()
+
+        val names = mutableListOf<String>()
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                names += entry.name
+                input.closeEntry()
+            }
+        }
+        assertEquals(listOf("file.txt"), names)
+    }
+
+    @Test
+    fun addDirectory_trailingSlashBasePathProducesCleanEntryNames() {
+        val fs = FakeFileSystem()
+        fs.createDirectories("/data/assets".toPath())
+        fs.write("/data/assets/img.png".toPath()) { write(byteArrayOf(1)) }
+
+        val zipBytes = ZipWriter(outputPath = null, fileSystem = fs).apply {
+            addDirectory("note_assets/", "/data/assets".toPath())
+        }.toByteArray()
+
+        val names = mutableListOf<String>()
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                names += entry.name
+                input.closeEntry()
+            }
+        }
+        assertEquals(listOf("note_assets/img.png"), names)
+        assertFalse(names.any { "//" in it })
+    }
 }

@@ -94,15 +94,19 @@ fun UserMessageHandler(
     snackbarHostState: SnackbarHostState,
     scope: CoroutineScope = rememberCoroutineScope()
 ) {
-    LaunchedEffect(messageManager) {
+    LaunchedEffect(messageManager, snackbarHostState) {
         messageManager.messages.collect { message ->
             when (message) {
                 is UserMessage.Error -> {
                     val result = snackbarHostState.showSnackbar(
                         message = "Error: ${message.message}",
+                        actionLabel = if (message.action != null) "Retry" else null,
                         duration = SnackbarDuration.Long,
                         withDismissAction = true
                     )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        message.action?.invoke()
+                    }
                 }
 
                 is UserMessage.Success -> {
@@ -171,6 +175,8 @@ sealed class Result<out T> {
     companion object {
         inline fun <T> catching(block: () -> T): Result<T> = try {
             Success(block())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Error(e.message ?: "Unknown error", e)
         }
