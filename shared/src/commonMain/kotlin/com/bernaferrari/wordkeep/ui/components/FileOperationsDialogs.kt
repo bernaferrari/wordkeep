@@ -302,7 +302,7 @@ private fun PremiumInputDialog(
                         Text(stringResource(Res.string.cancel))
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    Button(onClick = onConfirm, enabled = value.isNotEmpty()) {
+                    Button(onClick = onConfirm, enabled = value.isNotBlank()) {
                         Text(confirmText)
                     }
                 }

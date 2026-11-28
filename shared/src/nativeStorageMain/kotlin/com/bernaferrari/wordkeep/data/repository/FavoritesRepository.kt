@@ -26,7 +26,7 @@ class FavoritesRepository(
 
     override val recentFiles: Flow<List<String>> = dataStore.data.map { prefs ->
         val raw = prefs[Keys.RECENT_FILES] ?: emptySet()
-        raw.sortedByDescending { it.substringBefore("|") }
+        raw.sortedByDescending { it.substringBefore("|").toLongOrNull() ?: 0L }
             .map { it.substringAfter("|") }
             .take(10)
     }
@@ -63,9 +63,13 @@ class FavoritesRepository(
                 path.replaceMovedPath(oldPath, newPath)
             }.toSet()
             prefs[Keys.RECENT_FILES] = (prefs[Keys.RECENT_FILES] ?: emptySet()).map { entry ->
-                val timestamp = entry.substringBefore("|")
-                val path = entry.substringAfter("|", missingDelimiterValue = entry)
-                "$timestamp|${path.replaceMovedPath(oldPath, newPath)}"
+                if ("|" in entry) {
+                    val timestamp = entry.substringBefore("|")
+                    val path = entry.substringAfter("|")
+                    "$timestamp|${path.replaceMovedPath(oldPath, newPath)}"
+                } else {
+                    entry.replaceMovedPath(oldPath, newPath)
+                }
             }.toSet()
         }
     }
@@ -75,7 +79,7 @@ class FavoritesRepository(
             val current = prefs[Keys.RECENT_FILES]?.toMutableSet() ?: mutableSetOf()
             current.removeAll { it.substringAfter("|") == path }
             current.add("${nowMillis()}|$path")
-            prefs[Keys.RECENT_FILES] = current.sortedByDescending { it.substringBefore("|") }
+            prefs[Keys.RECENT_FILES] = current.sortedByDescending { it.substringBefore("|").toLongOrNull() ?: 0L }
                 .take(20)
                 .toSet()
         }

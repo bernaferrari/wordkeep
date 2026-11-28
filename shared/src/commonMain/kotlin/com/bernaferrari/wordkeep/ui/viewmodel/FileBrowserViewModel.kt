@@ -1,18 +1,22 @@
 package com.bernaferrari.wordkeep.ui.viewmodel
 
-import com.bernaferrari.wordkeep.domain.repository.FileSortOrder
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bernaferrari.wordkeep.domain.usecase.IndexNoteMetadataUseCase
-import com.bernaferrari.wordkeep.domain.model.isNoteFileName
 import com.bernaferrari.wordkeep.domain.model.NoteLabel
 import com.bernaferrari.wordkeep.domain.model.NoteMetadata
+import com.bernaferrari.wordkeep.domain.model.isNoteFileName
+import com.bernaferrari.wordkeep.domain.repository.FileInfo
+import com.bernaferrari.wordkeep.domain.repository.FileSortOrder
 import com.bernaferrari.wordkeep.domain.repository.IFavoritesRepository
+import com.bernaferrari.wordkeep.domain.repository.IFileRepository
 import com.bernaferrari.wordkeep.domain.repository.INoteMetadataRepository
 import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
-import com.bernaferrari.wordkeep.domain.repository.FileInfo
-import com.bernaferrari.wordkeep.domain.repository.IFileRepository
+import com.bernaferrari.wordkeep.domain.usecase.IndexNoteMetadataUseCase
 import com.bernaferrari.wordkeep.ui.components.UserMessageManager
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.FileBrowserActionController
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.FileBrowserOperations
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.FileSelectionController
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.filterAndSortBrowserFiles
 import com.bernaferrari.wordkeep.util.nowMillis
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,21 +29,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import markor.shared.generated.resources.Res
-import markor.shared.generated.resources.deleted_permanently
-import markor.shared.generated.resources.failed_to_delete_permanently
-import markor.shared.generated.resources.failed_to_delete_with_arg
-import markor.shared.generated.resources.failed_to_empty_trash
-import markor.shared.generated.resources.failed_to_empty_trash_with_arg
 import markor.shared.generated.resources.failed_to_index_files
 import markor.shared.generated.resources.failed_to_load_files
 import markor.shared.generated.resources.failed_to_load_files_with_arg
-import markor.shared.generated.resources.failed_to_move_to_trash
-import markor.shared.generated.resources.failed_to_restore_file
-import markor.shared.generated.resources.failed_to_restore_with_arg
-import markor.shared.generated.resources.file_restored
-import markor.shared.generated.resources.moved_to_trash
-import markor.shared.generated.resources.some_items_not_deleted
-import markor.shared.generated.resources.trash_emptied
 import okio.Path
 import okio.Path.Companion.toPath
 import org.jetbrains.compose.resources.getString
@@ -60,138 +52,91 @@ class FileBrowserViewModel(
     @Named("default_notebook_path") private val defaultNotebookPath: String,
     private val messageManager: UserMessageManager,
 ) : ViewModel() {
-
-    // Loading state
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
-
-    // Error state
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
-
     private val _files = MutableStateFlow<List<FileInfo>>(emptyList())
     val files: StateFlow<List<FileInfo>> = _files.asStateFlow()
-
     private val _trashFiles = MutableStateFlow<List<FileInfo>>(emptyList())
     val trashFiles: StateFlow<List<FileInfo>> = _trashFiles.asStateFlow()
-
-    // Whether each list has been loaded at least once. Until then an empty list means
-    // "not loaded yet", not "no notes", so the UI must not show an empty state.
     private val _hasLoadedFiles = MutableStateFlow(false)
     val hasLoadedFiles: StateFlow<Boolean> = _hasLoadedFiles.asStateFlow()
-
     private val _hasLoadedTrash = MutableStateFlow(false)
     val hasLoadedTrash: StateFlow<Boolean> = _hasLoadedTrash.asStateFlow()
 
-    private val _selectedFiles = MutableStateFlow<Set<Path>>(emptySet())
-    val selectedFiles: StateFlow<Set<Path>> = _selectedFiles.asStateFlow()
+    private val selectionController = FileSelectionController()
+    val selectedFiles: StateFlow<Set<Path>> = selectionController.selectedFiles
+    val isSelectionMode: StateFlow<Boolean> = selectionController.isSelectionMode
+    private val operations = FileBrowserOperations(fileRepository, favoritesRepository, noteMetadataRepository, settingsRepository, defaultNotebookPath)
+    private val actionController = FileBrowserActionController(
+        fileRepository = fileRepository,
+        operations = operations,
+        messageManager = messageManager,
+        files = _files,
+        trashFiles = _trashFiles,
+        refreshFiles = { refreshFiles() },
+        loadTrashFiles = { loadTrashFiles() },
+        clearSelection = { clearSelection() },
+    )
 
-    private val _isSelectionMode = MutableStateFlow(false)
-    val isSelectionMode: StateFlow<Boolean> = _isSelectionMode.asStateFlow()
-
-    // Global Search
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
-
-    // Favorites
-    val favorites: StateFlow<Set<String>> = favoritesRepository.favorites
-        .stateIn(viewModelScope, SharingStarted.Lazily, emptySet())
-
-    // Recent Files
-    val recentFiles: StateFlow<List<String>> = favoritesRepository.recentFiles
-        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-
-    private val foldersFirst = settingsRepository.isFileBrowserFolderFirst
-        .stateIn(viewModelScope, SharingStarted.Lazily, true)
-
-    val sortOrder: StateFlow<FileSortOrder> = settingsRepository.getFileBrowserSortOrder
-        .stateIn(viewModelScope, SharingStarted.Lazily, FileSortOrder.NEWEST)
-
-    val noteMetadataByPath: StateFlow<Map<String, NoteMetadata>> =
-        noteMetadataRepository.observeNotes()
-            .map { notes -> notes.associateBy { it.path } }
-            .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
-
-    // Filter Mode
+    val favorites: StateFlow<Set<String>> = favoritesRepository.favorites.stateIn(viewModelScope, SharingStarted.Lazily, emptySet())
+    val recentFiles: StateFlow<List<String>> = favoritesRepository.recentFiles.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    private val foldersFirst = settingsRepository.isFileBrowserFolderFirst.stateIn(viewModelScope, SharingStarted.Lazily, true)
+    val sortOrder: StateFlow<FileSortOrder> = settingsRepository.getFileBrowserSortOrder.stateIn(viewModelScope, SharingStarted.Lazily, FileSortOrder.NEWEST)
+    val noteMetadataByPath: StateFlow<Map<String, NoteMetadata>> = noteMetadataRepository.observeNotes()
+        .map { notes -> notes.associateBy { it.path } }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
     private val _filterMode = MutableStateFlow(FileFilterMode.ALL)
     val filterMode: StateFlow<FileFilterMode> = _filterMode.asStateFlow()
-
-    // Label Filter
     private val _currentLabel = MutableStateFlow<String?>(null)
     val currentLabel: StateFlow<String?> = _currentLabel.asStateFlow()
-
-    // Labels List
-    val labels: StateFlow<List<NoteLabel>> =
-        noteMetadataRepository.observeLabels()
-            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-
-    // Every note in the notebook, folders included, for search.
+    val labels: StateFlow<List<NoteLabel>> = noteMetadataRepository.observeLabels().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     private val _searchableNotes = MutableStateFlow<List<FileInfo>>(emptyList())
     val searchableNotes: StateFlow<List<FileInfo>> = _searchableNotes.asStateFlow()
 
-    /** Lists every note under the notebook root (skipping hidden folders such as the trash). */
+    val filteredFiles: StateFlow<List<FileInfo>> = combine(
+        listOf<Flow<Any?>>(
+            _files, _trashFiles, _filterMode, _searchQuery, favorites, noteMetadataByPath, sortOrder,
+            _currentLabel, foldersFirst,
+        )
+    ) { getFilteredFiles() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private var currentPathString: String? = null
+    private var indexJob: kotlinx.coroutines.Job? = null
+
     fun refreshSearchableNotes() {
         viewModelScope.launch {
             val root = settingsRepository.getNotebookDirectory.first().ifEmpty { defaultNotebookPath }.toPath()
             _searchableNotes.value = fileRepository.listFilesRecursively(root).filter { file ->
                 val relative = runCatching { file.path.relativeTo(root) }.getOrNull() ?: return@filter false
-                relative.segments.none { it.startsWith(".") } &&
-                    isNoteFileName(file.name)
+                relative.segments.none { it.startsWith(".") } && isNoteFileName(file.name)
             }
         }
     }
 
-    /**
-     * The files to show, kept in sync with every input of [getFilteredFiles]: the listing, filter,
-     * search, favorites, sort order and note metadata. Metadata (pins, archive, labels) often arrives
-     * after the listing, so reading these values once would leave pinned notes unsorted.
-     */
-    val filteredFiles: StateFlow<List<FileInfo>> =
-        combine(
-            listOf<Flow<Any?>>(
-                _files, _trashFiles, _filterMode, _searchQuery, favorites, noteMetadataByPath, sortOrder,
-                _currentLabel, foldersFirst,
-            )
-        ) { getFilteredFiles() }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    private var currentPathString: String? = null
-    private var indexJob: kotlinx.coroutines.Job? = null
-
     suspend fun loadFiles(path: String?): String {
         _isLoading.value = true
         _errorMessage.value = null
-
         val targetPathString = if (path.isNullOrEmpty()) {
-            val notebookDir = settingsRepository.getNotebookDirectory.first()
-            if (notebookDir.isEmpty()) {
-                defaultNotebookPath
-            } else {
-                notebookDir
-            }
+            settingsRepository.getNotebookDirectory.first().ifEmpty { defaultNotebookPath }
         } else {
             path
         }
-
-        val resolvedPathString = resolveNotebookPath(targetPathString)
+        val resolvedPathString = operations.resolveNotebookPath(targetPathString)
         currentPathString = resolvedPathString
-
         try {
             refreshFiles()
         } catch (e: Exception) {
-            _errorMessage.value =
-                getString(Res.string.failed_to_load_files_with_arg, e.message ?: "")
+            _errorMessage.value = getString(Res.string.failed_to_load_files_with_arg, e.message ?: "")
             messageManager.error(getString(Res.string.failed_to_load_files))
-            // Stop waiting on a load that failed; the empty state is the honest answer now.
-            if (_filterMode.value == FileFilterMode.TRASH) {
-                _hasLoadedTrash.value = true
-            } else {
-                _hasLoadedFiles.value = true
-            }
+            if (_filterMode.value == FileFilterMode.TRASH) _hasLoadedTrash.value = true else _hasLoadedFiles.value = true
         } finally {
             _isLoading.value = false
         }
-
         if (indexJob?.isActive == true) return resolvedPathString
         indexJob = viewModelScope.launch {
             try {
@@ -206,36 +151,12 @@ class FileBrowserViewModel(
         return resolvedPathString
     }
 
-    private suspend fun resolveNotebookPath(pathString: String): String {
-        val path = pathString.toPath()
-        val parent = path.parent
-
-        if (fileRepository.isDirectory(path)) {
-            return pathString
-        }
-
-        // Try creating the target folder if parent is accessible.
-        if (parent != null && fileRepository.isDirectory(parent)) {
-            fileRepository.createDirectory(parent, path.name)
-            if (fileRepository.isDirectory(path)) {
-                return pathString
-            }
-        }
-
-        return pathString
-    }
-
     private suspend fun refreshFiles() {
         val path = currentPathString?.toPath() ?: return
-
-        // Each mode only writes its own list. Clearing the other one made switching
-        // Trash -> All show an empty list until the reload finished, and a slow trash
-        // refresh finishing after the All refresh would wipe the notes list for good.
         if (_filterMode.value == FileFilterMode.TRASH) {
             loadTrashFiles()
         } else {
             val loaded = fileRepository.listFiles(path)
-            // Drop results for a folder the user already navigated away from.
             if (currentPathString?.toPath() != path) return
             _files.value = loaded
             _hasLoadedFiles.value = true
@@ -249,134 +170,24 @@ class FileBrowserViewModel(
 
     fun deleteFile(path: Path) {
         viewModelScope.launch {
-            try {
-                val isTrashMode = _filterMode.value == FileFilterMode.TRASH
-
-                if (isTrashMode) {
-                    // Permanent delete from trash should remove instantly from UI.
-                    _trashFiles.value = _trashFiles.value.filterNot { it.path == path }
-                    val success = fileRepository.deleteFile(path)
-                    if (success) {
-                        removeTrashMetadata(path)
-                        messageManager.success(getString(Res.string.deleted_permanently))
-                    } else {
-                        messageManager.error(getString(Res.string.failed_to_delete_permanently))
-                    }
-                } else {
-                    // Optimistic update: hide entry immediately while move runs.
-                    _files.value = _files.value.filterNot { it.path == path }
-                    val destination = fileRepository.moveToTrash(path)
-                    if (destination != null) {
-                        moveNoteMetadata(path, destination)
-                        messageManager.success(getString(Res.string.moved_to_trash))
-                    } else {
-                        messageManager.error(getString(Res.string.failed_to_move_to_trash))
-                    }
-                }
-                refreshFiles()
-            } catch (e: Exception) {
-                messageManager.error(
-                    getString(
-                        Res.string.failed_to_delete_with_arg,
-                        e.message ?: ""
-                    )
-                )
-            }
+            actionController.deleteFile(path, _filterMode.value == FileFilterMode.TRASH)
         }
     }
 
     fun restoreFile(path: Path) {
-        viewModelScope.launch {
-            try {
-                val destination = fileRepository.restoreFromTrash(path)
-                if (destination != null) {
-                    moveNoteMetadata(path, destination)
-                    messageManager.success(getString(Res.string.file_restored))
-                } else {
-                    messageManager.error(getString(Res.string.failed_to_restore_file))
-                }
-                refreshFiles()
-                loadTrashFiles()
-            } catch (e: Exception) {
-                messageManager.error(
-                    getString(
-                        Res.string.failed_to_restore_with_arg,
-                        e.message ?: ""
-                    )
-                )
-            }
-        }
+        viewModelScope.launch { actionController.restoreFile(path) }
     }
 
     fun emptyTrash() {
-        viewModelScope.launch {
-            try {
-                val entries = fileRepository.listTrash()
-                val success = fileRepository.emptyTrash()
-                if (success) {
-                    entries.forEach { removeTrashMetadata(it.path) }
-                    messageManager.success(getString(Res.string.trash_emptied))
-                } else {
-                    messageManager.error(getString(Res.string.failed_to_empty_trash))
-                }
-                loadTrashFiles()
-            } catch (e: Exception) {
-                messageManager.error(
-                    getString(
-                        Res.string.failed_to_empty_trash_with_arg,
-                        e.message ?: ""
-                    )
-                )
-            }
-        }
+        viewModelScope.launch { actionController.emptyTrash() }
     }
 
     fun deleteSelectedFiles() {
         viewModelScope.launch {
-            val selected = _selectedFiles.value.toList()
-            if (selected.isEmpty()) {
-                clearSelection()
-                return@launch
-            }
-
-            val isTrashMode = _filterMode.value == FileFilterMode.TRASH
-            var failures = 0
-
-            if (isTrashMode) {
-                // Permanent delete in trash mode.
-                val selectedSet = selected.toSet()
-                _trashFiles.value = _trashFiles.value.filterNot { it.path in selectedSet }
-                selected.forEach { path ->
-                    if (fileRepository.deleteFile(path)) {
-                        removeTrashMetadata(path)
-                    } else {
-                        failures++
-                    }
-                }
-            } else {
-                // Move to trash in regular mode.
-                val selectedSet = selected.toSet()
-                _files.value = _files.value.filterNot { it.path in selectedSet }
-                selected.forEach { path ->
-                    val destination = fileRepository.moveToTrash(path)
-                    if (destination == null) {
-                        failures++
-                    } else {
-                        moveNoteMetadata(path, destination)
-                    }
-                }
-            }
-
-            clearSelection()
-            refreshFiles()
-
-            if (failures > 0) {
-                messageManager.error(getString(Res.string.some_items_not_deleted))
-            } else if (isTrashMode) {
-                messageManager.success(getString(Res.string.deleted_permanently))
-            } else {
-                messageManager.success(getString(Res.string.moved_to_trash))
-            }
+            actionController.deleteSelected(
+                selected = selectionController.selectedFiles.value.toList(),
+                isTrashMode = _filterMode.value == FileFilterMode.TRASH,
+            )
         }
     }
 
@@ -386,69 +197,30 @@ class FileBrowserViewModel(
         onCreated: ((Path) -> Unit)? = null
     ) {
         viewModelScope.launch {
-            if (currentPathString == null) {
-                currentPathString = parent.toString()
-            }
-            val created = fileRepository.createFile(parent, name)
-            if (created != null) {
-                noteMetadataRepository.upsertFromPath(created.toString(), nowMillis())
-                onCreated?.invoke(created)
-            }
+            if (currentPathString == null) currentPathString = parent.toString()
+            operations.createFile(parent, name)?.let { onCreated?.invoke(it) }
             refreshFiles()
         }
     }
 
     fun createNewFolder(parent: Path, name: String) {
         viewModelScope.launch {
-            if (currentPathString == null) {
-                currentPathString = parent.toString()
-            }
-            fileRepository.createDirectory(parent, name)
+            if (currentPathString == null) currentPathString = parent.toString()
+            operations.createFolder(parent, name)
             refreshFiles()
         }
     }
 
     fun renameFile(path: Path, newName: String) {
         viewModelScope.launch {
-            val renamedPath = fileRepository.renameFile(path, newName)
-            if (renamedPath != null) {
-                favoritesRepository.updatePath(path.toString(), renamedPath.toString())
-                noteMetadataRepository.updatePath(
-                    oldPath = path.toString(),
-                    newPath = renamedPath.toString(),
-                    nowMillis = nowMillis()
-                )
-            }
+            operations.renameFile(path, newName)
             refreshFiles()
         }
     }
 
-    fun toggleSelection(path: Path) {
-        val currentSelection = _selectedFiles.value.toMutableSet()
-        if (currentSelection.contains(path)) {
-            currentSelection.remove(path)
-        } else {
-            currentSelection.add(path)
-        }
-        _selectedFiles.value = currentSelection
-
-        if (currentSelection.isEmpty()) {
-            _isSelectionMode.value = false
-        } else {
-            _isSelectionMode.value = true
-        }
-    }
-
-    fun enterSelectionMode(initialPath: Path) {
-        _isSelectionMode.value = true
-        _selectedFiles.value = setOf(initialPath)
-    }
-
-    fun selectAll() {
-        val allPaths = getFilteredFiles().map { it.path }.toSet()
-        _selectedFiles.value = allPaths
-        _isSelectionMode.value = allPaths.isNotEmpty()
-    }
+    fun toggleSelection(path: Path) = selectionController.toggle(path)
+    fun enterSelectionMode(initialPath: Path) = selectionController.enter(initialPath)
+    fun selectAll() = selectionController.selectAll(getFilteredFiles().map { it.path }.toSet())
 
     fun toggleSelectAll() {
         val allPaths = if (_filterMode.value == FileFilterMode.TRASH) {
@@ -456,87 +228,38 @@ class FileBrowserViewModel(
         } else {
             getFilteredFiles().map { it.path }.toSet()
         }
-
-        val allAreAlreadySelected = allPaths.isNotEmpty() &&
-                _selectedFiles.value.size == allPaths.size &&
-                _selectedFiles.value.containsAll(allPaths)
-
-        if (allAreAlreadySelected) {
-            clearSelection()
-        } else {
-            _selectedFiles.value = allPaths
-            _isSelectionMode.value = allPaths.isNotEmpty()
-        }
+        selectionController.toggleSelectAll(allPaths)
     }
 
-    fun clearSelection() {
-        _selectedFiles.value = emptySet()
-        _isSelectionMode.value = false
-    }
-
+    fun clearSelection() = selectionController.clear()
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
     }
 
-    private suspend fun moveNoteMetadata(from: Path, to: Path) {
-        val source = from.toString()
-        val notes = noteMetadataRepository.observeNotes().first().map { it.path }
-        for (path in notes) {
-            if (path == source || path.startsWith("$source/")) {
-                val destination = to.toString() + path.removePrefix(source)
-                noteMetadataRepository.updatePath(path, destination, nowMillis())
-            }
-        }
-        favoritesRepository.updatePath(source, to.toString())
-    }
-
-    private suspend fun removeTrashMetadata(path: Path) {
-        val source = path.toString()
-        noteMetadataRepository.deleteByPathRecursively(source)
-        favoritesRepository.favorites.first().filter {
-            it == source || it.startsWith("$source/")
-        }.forEach { favoritesRepository.removeFavorite(it) }
-    }
-
-    // Favorites operations
     fun toggleFavorite(path: String) {
-        viewModelScope.launch {
-            favoritesRepository.toggleFavorite(path)
-        }
+        viewModelScope.launch { favoritesRepository.toggleFavorite(path) }
     }
 
     fun toggleFavoriteForSelected() {
-        val paths = _selectedFiles.value.map { it.toString() }
+        val paths = selectionController.selectedFiles.value.map { it.toString() }
         if (paths.isEmpty()) return
         val removeFromFavorites = paths.all(favorites.value::contains)
         viewModelScope.launch {
             paths.forEach { path ->
-                if (removeFromFavorites) {
-                    favoritesRepository.removeFavorite(path)
-                } else {
-                    favoritesRepository.addFavorite(path)
-                }
+                if (removeFromFavorites) favoritesRepository.removeFavorite(path) else favoritesRepository.addFavorite(path)
             }
         }
     }
 
-    fun isFavorite(path: String): Boolean {
-        return favorites.value.contains(path)
-    }
+    fun isFavorite(path: String): Boolean = favorites.value.contains(path)
 
-    // Recent files operations
     fun recordFileAccess(path: String) {
-        viewModelScope.launch {
-            favoritesRepository.recordFileAccess(path)
-        }
+        viewModelScope.launch { favoritesRepository.recordFileAccess(path) }
     }
 
-    // Filter mode
     fun setFilterMode(mode: FileFilterMode) {
         _filterMode.value = mode
-        viewModelScope.launch {
-            refreshFiles()
-        }
+        viewModelScope.launch { refreshFiles() }
     }
 
     fun setSortOrder(order: FileSortOrder) {
@@ -551,96 +274,35 @@ class FileBrowserViewModel(
         setFilterMode(FileFilterMode.LABEL)
     }
 
-    fun getFilteredFiles(): List<FileInfo> {
-        val query = _searchQuery.value
-        val mode = _filterMode.value
-        val favs = favorites.value
-        val metadata = noteMetadataByPath.value
-
-        // For trash mode, return trash files directly
-        if (mode == FileFilterMode.TRASH) {
-            var result = _trashFiles.value
-            if (query.isNotBlank()) {
-                result = result.filter { it.name.contains(query, ignoreCase = true) }
-            }
-            return result
-        }
-
-        var result = _files.value
-
-        // Filter by Archive Status
-        if (mode == FileFilterMode.ARCHIVE) {
-            result = result.filter { file ->
-                metadata[file.path.toString()]?.isArchived == true
-            }
-        } else if (mode == FileFilterMode.LABEL) {
-            // Filter by Label
-            val label = _currentLabel.value
-            if (label != null) {
-                result = result.filter { file ->
-                    val noteWithLabels = metadata[file.path.toString()]
-                    noteWithLabels?.labels?.any { it.name == label } == true && noteWithLabels.isArchived != true
-                }
-            }
-        } else {
-            // In ALL or FAVORITES, hide archived files
-            result = result.filter { file ->
-                metadata[file.path.toString()]?.isArchived != true
-            }
-        }
-
-        // Apply favorites filter
-        if (mode == FileFilterMode.FAVORITES) {
-            result = result.filter { favs.contains(it.path.toString()) }
-        }
-
-        if (query.isNotBlank()) {
-            result = result.filter { it.name.contains(query, ignoreCase = true) }
-        }
-
-        return result.sortedWith(
-            compareBy<FileInfo> { foldersFirst.value && !it.isDirectory }
-                .thenByDescending { metadata[it.path.toString()]?.pinned == true }
-                .then(sortOrder.value.comparator()),
-        )
-    }
+    fun getFilteredFiles(): List<FileInfo> = filterAndSortBrowserFiles(
+        files = _files.value,
+        trashFiles = _trashFiles.value,
+        filterMode = _filterMode.value,
+        searchQuery = _searchQuery.value,
+        favorites = favorites.value,
+        metadataByPath = noteMetadataByPath.value,
+        sortOrder = sortOrder.value,
+        currentLabel = _currentLabel.value,
+        foldersFirst = foldersFirst.value,
+    )
 
     fun togglePin(path: Path) {
-        viewModelScope.launch {
-            noteMetadataRepository.togglePinned(path.toString(), nowMillis())
-        }
+        viewModelScope.launch { noteMetadataRepository.togglePinned(path.toString(), nowMillis()) }
     }
 
     fun setLabels(path: String, labels: List<String>) {
-        viewModelScope.launch {
-            val existing = noteMetadataRepository.getNoteByPath(path)
-            if (existing == null) {
-                noteMetadataRepository.upsertFromPath(path, nowMillis())
-            }
-            noteMetadataRepository.setLabelsForPath(path, labels)
-        }
+        viewModelScope.launch { operations.setLabels(path, labels) }
     }
 
     fun setColorForSelectedFiles(color: Int?) {
         viewModelScope.launch {
-            val selected = _selectedFiles.value.toList()
+            val selected = selectionController.selectedFiles.value.toList()
             if (selected.isEmpty()) {
                 clearSelection()
                 return@launch
             }
-
-            val now = nowMillis()
-            selected.forEach { path ->
-                if (fileRepository.isDirectory(path)) return@forEach
-                val pathString = path.toString()
-                if (noteMetadataRepository.getNoteByPath(pathString) == null) {
-                    noteMetadataRepository.upsertFromPath(pathString, now)
-                }
-                noteMetadataRepository.setColor(pathString, color)
-            }
-
+            operations.setColorForFiles(selected, color)
             clearSelection()
         }
     }
-
 }

@@ -11,6 +11,7 @@ import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import okio.FileSystem
 import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
@@ -23,7 +24,7 @@ class FileRepository(
     @Named("default_notebook_path") private val defaultNotebookPath: String,
 ) : IFileRepository {
 
-    private val fileSystem = platformFileSystem
+    private var fileSystem: FileSystem = platformFileSystem
 
     private val trashDirectoryName = ".trash"
 
@@ -65,13 +66,20 @@ class FileRepository(
 
     override suspend fun listFilesRecursively(directory: Path, includePreview: Boolean): List<FileInfo> =
         withContext(Dispatchers.Default) {
-            fileSystem.listRecursively(directory)
-                .filter { path ->
-                    !path.relativeTo(directory).segments.any { it.startsWith(".") } &&
-                        fileSystem.metadata(path).isRegularFile
-                }
-                .mapNotNull { getFileInfo(it, includePreview) }
-                .toList()
+            if (!fileSystem.exists(directory) || fileSystem.metadataOrNull(directory)?.isDirectory != true) {
+                return@withContext emptyList()
+            }
+            try {
+                fileSystem.listRecursively(directory)
+                    .filter { path ->
+                        !path.relativeTo(directory).segments.any { it.startsWith(".") } &&
+                            fileSystem.metadataOrNull(path)?.isRegularFile == true
+                    }
+                    .mapNotNull { getFileInfo(it, includePreview) }
+                    .toList()
+            } catch (_: IOException) {
+                emptyList()
+            }
         }
 
     override suspend fun searchFiles(
@@ -340,6 +348,17 @@ class FileRepository(
         } catch (e: IOException) {
             false
         }
+    }
+
+    internal companion object {
+        fun createForTesting(
+            settingsRepository: ISettingsRepository,
+            defaultNotebookPath: String = "/Notebook",
+            fileSystem: FileSystem,
+        ): FileRepository = FileRepository(
+            settingsRepository = settingsRepository,
+            defaultNotebookPath = defaultNotebookPath,
+        ).apply { this.fileSystem = fileSystem }
     }
 
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import okio.Path
 import androidx.core.content.FileProvider
+import com.bernaferrari.wordkeep.data.repository.sanitizeSingleFileName
+import com.bernaferrari.wordkeep.data.repository.zipArchiveNameFor
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -41,7 +43,8 @@ class AndroidShareService(@Provided private val context: Context) : ShareService
     override fun shareFile(fileName: String, content: ByteArray, title: String?, mimeType: String) {
         val cachePath = File(context.cacheDir, "shared_files")
         cachePath.mkdirs()
-        val file = File(cachePath, fileName)
+        val safeFileName = File(sanitizeSingleFileName(fileName)).name.ifBlank { "shared_note.md" }
+        val file = File(cachePath, safeFileName)
         file.writeBytes(content)
         
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -63,7 +66,7 @@ class AndroidShareService(@Provided private val context: Context) : ShareService
         // Create zip file in cache
         val cachePath = File(context.cacheDir, "shared_files")
         cachePath.mkdirs()
-        val zipFileName = markdownFile.nameWithoutExtension + ".zip"
+        val zipFileName = zipArchiveNameFor(markdownFile.name)
         val zipFile = File(cachePath, zipFileName)
         
         try {

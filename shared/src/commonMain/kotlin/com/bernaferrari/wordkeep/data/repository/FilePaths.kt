@@ -6,12 +6,21 @@ import okio.Path
 
 internal val noteFileMutations = Mutex()
 
+internal fun sanitizeSingleFileName(requestedName: String): String {
+    val sanitized = requestedName
+        .replace('/', '_')
+        .replace('\\', '_')
+        .replace(Regex("[\\u0000-\\u001F]"), "_")
+        .trim()
+    return if (sanitized.isBlank() || sanitized == "." || sanitized == "..") "Untitled" else sanitized
+}
+
 internal fun FileSystem.resolveUniquePath(
     parent: Path,
     requestedName: String,
     excludePath: Path? = null
 ): Path {
-    val normalizedName = requestedName.trim().ifBlank { "Untitled" }
+    val normalizedName = sanitizeSingleFileName(requestedName)
     val (baseName, extension) = splitBaseAndExtension(normalizedName)
     var index = 0
 
@@ -26,6 +35,17 @@ internal fun FileSystem.resolveUniquePath(
         if (!exists(candidatePath)) return candidatePath
         index++
     }
+}
+
+internal fun zipArchiveNameFor(fileName: String): String {
+    val sanitized = sanitizeSingleFileName(fileName)
+    val (baseName, _) = splitBaseAndExtension(sanitized)
+    return "$baseName.zip"
+}
+
+internal fun buildConflictCopyName(fileName: String): String {
+    val (baseName, extension) = splitBaseAndExtension(fileName.trim().ifBlank { "Untitled" })
+    return "$baseName (conflict)$extension"
 }
 
 private fun splitBaseAndExtension(fileName: String): Pair<String, String> {

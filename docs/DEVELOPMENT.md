@@ -54,12 +54,13 @@ cd markor
 ## Before you push
 
 ```bash
+./gradlew :shared:jvmTest :shared:testAndroidHostTest :app:testFlavorDefaultDebugUnitTest :app:assembleFlavorDefaultDebug
 ./gradlew :shared:wasmJsBrowserTest :webApp:wasmJsBrowserDistribution
 ./scripts/verify-web-deploy.sh --skip-build
-./gradlew :shared:allTests :app:testFlavorDefaultDebugUnitTest
+./gradlew :shared:iosSimulatorArm64Test :shared:linkDebugFrameworkIosSimulatorArm64
 ```
 
-The only CI is [deploy-web-vercel.yml](../.github/workflows/deploy-web-vercel.yml): it runs the first two lines on every push and pull request, then deploys `main` to production and same-repo PRs to a preview. Nothing in CI builds Android or iOS or runs their tests, so run the third line yourself (on a Mac it includes the iOS simulator tests).
+[tests.yml](../.github/workflows/tests.yml) runs JVM tests, Android host/unit tests and the debug APK build, and iOS simulator tests and framework link on every push and pull request. [deploy-web-vercel.yml](../.github/workflows/deploy-web-vercel.yml) runs Wasm browser tests, verifies the production web bundle, and deploys `main` to production and same-repo PRs to previews. The iOS commands require a Mac.
 
 ## Store screenshots and icon
 

@@ -3,6 +3,8 @@ package com.bernaferrari.wordkeep.domain.service
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import com.bernaferrari.wordkeep.data.repository.sanitizeSingleFileName
+import com.bernaferrari.wordkeep.data.repository.zipArchiveNameFor
 import okio.Path
 import okio.Path.Companion.toPath
 import platform.Foundation.NSData
@@ -47,7 +49,8 @@ class IosShareService : ShareService {
         try {
             // Create temporary file
             val tempDir = NSFileManager.defaultManager.temporaryDirectory
-            val fileUrl = tempDir.URLByAppendingPathComponent(fileName)
+            val safeFileName = sanitizeSingleFileName(fileName)
+            val fileUrl = tempDir.URLByAppendingPathComponent(safeFileName)
                 ?: return println("ShareService: Failed to create temp file URL")
 
             // Write content to temp file
@@ -69,7 +72,7 @@ class IosShareService : ShareService {
 
             // Create temp zip file
             val tempDir = fileManager.temporaryDirectory
-            val zipFileName = markdownPath.name.substringBeforeLast(".") + ".zip"
+            val zipFileName = zipArchiveNameFor(markdownPath.name)
             val zipUrl = tempDir.URLByAppendingPathComponent(zipFileName)
                 ?: return shareFile(markdownPath, title) // Fallback
 

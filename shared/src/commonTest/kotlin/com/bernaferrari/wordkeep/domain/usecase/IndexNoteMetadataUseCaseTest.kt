@@ -5,6 +5,7 @@ import com.bernaferrari.wordkeep.domain.model.NoteMetadata
 import com.bernaferrari.wordkeep.domain.repository.FileInfo
 import com.bernaferrari.wordkeep.domain.repository.IFileRepository
 import com.bernaferrari.wordkeep.domain.repository.INoteMetadataRepository
+import com.bernaferrari.wordkeep.domain.repository.MetadataReconciliationState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -20,6 +21,7 @@ class IndexNoteMetadataUseCaseTest {
         val useCase = IndexNoteMetadataUseCase(
             fileRepository = FakeFileRepository(),
             metadataRepository = FakeMetadataRepository(indexed),
+            reconciliationState = MetadataReconciliationState(),
         )
 
         useCase("/notes".toPath())
@@ -39,7 +41,7 @@ class IndexNoteMetadataUseCaseTest {
                 note("/other/deleted.md", updatedAt = 1),
             ),
         )
-        IndexNoteMetadataUseCase(files, metadata)("/notes".toPath())
+        IndexNoteMetadataUseCase(files, metadata, MetadataReconciliationState())("/notes".toPath())
 
         assertEquals(listOf("readme.md"), files.reads)
         assertEquals(emptyList(), metadata.indexed)

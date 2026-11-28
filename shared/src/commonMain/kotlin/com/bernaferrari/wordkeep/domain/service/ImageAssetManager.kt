@@ -1,6 +1,7 @@
 package com.bernaferrari.wordkeep.domain.service
 
 import com.bernaferrari.wordkeep.domain.model.AssetInfo
+import com.bernaferrari.wordkeep.data.repository.resolveUniquePath
 import com.bernaferrari.wordkeep.domain.repository.IAssetRepository
 import com.bernaferrari.wordkeep.util.nowMillis
 import kotlinx.coroutines.Dispatchers
@@ -18,10 +19,22 @@ import org.koin.core.annotation.Single
 @Single(binds = [IAssetRepository::class])
 class ImageAssetManager : IAssetRepository {
 
-    private val fileSystem = platformFileSystem
+    private var fileSystem = platformFileSystem
 
     // Supported image extensions
     private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "bmp")
+
+    private fun imageFileName(originalName: String): String {
+        val rawExtension = originalName.substringAfterLast(".", "")
+            .lowercase()
+            .replace(Regex("[^a-z0-9]"), "")
+        val extension = rawExtension.ifBlank { "jpg" }.take(10)
+        val baseName = originalName.substringBeforeLast(".")
+            .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            .take(50)
+            .ifBlank { "image" }
+        return "${baseName}_${nowMillis()}.$extension"
+    }
 
     /**
      * Get the assets folder path for a markdown file.
@@ -29,6 +42,7 @@ class ImageAssetManager : IAssetRepository {
      */
     override fun getAssetsFolderPath(filePath: Path): Path {
         val fileName = filePath.name.substringBeforeLast(".")
+            .ifBlank { filePath.name.trimStart('.').ifBlank { "note" } }
         val parent = filePath.parent ?: filePath
         return parent / "${fileName}_assets"
     }
@@ -36,10 +50,8 @@ class ImageAssetManager : IAssetRepository {
     /**
      * Check if a file has an associated assets folder.
      */
-    override fun hasAssetsFolder(filePath: Path): Boolean {
-        val assetsPath = getAssetsFolderPath(filePath)
-        return fileSystem.exists(assetsPath) && fileSystem.metadata(assetsPath).isDirectory
-    }
+    override fun hasAssetsFolder(filePath: Path): Boolean =
+        fileSystem.metadataOrNull(getAssetsFolderPath(filePath))?.isDirectory == true
 
     /**
      * Create the assets folder if it doesn't exist.
@@ -71,21 +83,14 @@ class ImageAssetManager : IAssetRepository {
         try {
             val assetsPath = ensureAssetsFolder(markdownPath) ?: return@withContext null
 
-            // Generate unique filename
-            val extension = fileName.substringAfterLast(".", "jpg").lowercase()
-            val baseName = fileName.substringBeforeLast(".")
-                .replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                .take(50)
-            val timestamp = nowMillis()
-            val uniqueFileName = "${baseName}_$timestamp.$extension"
-
-            val imagePath = assetsPath / uniqueFileName
+            val uniqueFileName = imageFileName(fileName)
+            val imagePath = fileSystem.resolveUniquePath(assetsPath, uniqueFileName)
             fileSystem.write(imagePath) {
                 write(imageData)
             }
 
             // Return relative path for markdown
-            "./${assetsPath.name}/$uniqueFileName"
+            "./${assetsPath.name}/${imagePath.name}"
         } catch (e: IOException) {
             null
         }
@@ -101,18 +106,11 @@ class ImageAssetManager : IAssetRepository {
         try {
             val assetsPath = ensureAssetsFolder(filePath) ?: return@withContext null
 
-            val originalName = sourceImagePath.name
-            val extension = originalName.substringAfterLast(".", "jpg").lowercase()
-            val baseName = originalName.substringBeforeLast(".")
-                .replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                .take(50)
-            val timestamp = nowMillis()
-            val fileName = "${baseName}_$timestamp.$extension"
-
-            val destPath = assetsPath / fileName
+            val fileName = imageFileName(sourceImagePath.name)
+            val destPath = fileSystem.resolveUniquePath(assetsPath, fileName)
             fileSystem.copy(sourceImagePath, destPath)
 
-            "./${assetsPath.name}/$fileName"
+            "./${assetsPath.name}/${destPath.name}"
         } catch (e: IOException) {
             null
         }
@@ -180,9 +178,8 @@ class ImageAssetManager : IAssetRepository {
                 // Check if this asset is referenced
                 val assetName = asset.name
                 references.none { ref ->
-                    ref.contains(assetName) ||
-                            ref.endsWith("/$assetName") ||
-                            ref == "./${getAssetsFolderPath(filePath).name}/$assetName"
+                    val cleanRef = ref.substringBefore('?').substringBefore('#').trim()
+                    cleanRef == assetName || cleanRef.endsWith("/$assetName") || cleanRef.endsWith("\\$assetName")
                 }
             }
         }
@@ -281,4 +278,10 @@ class ImageAssetManager : IAssetRepository {
             // Ignore
         }
     }
+
+    internal companion object {
+        fun createForTesting(fileSystem: FileSystem): ImageAssetManager =
+            ImageAssetManager().apply { this.fileSystem = fileSystem }
+    }
+
 }

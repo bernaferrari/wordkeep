@@ -33,31 +33,32 @@ internal class WasmFavoritesRepository : IFavoritesRepository {
     override fun isFavorite(path: String): Flow<Boolean> = favorites.map { it.contains(path) }
 
     override suspend fun toggleFavorite(path: String) {
-        favoritesState.value = favoritesState.value.toMutableSet().apply {
+        favoritesState.value = loadSet(FAV_KEY).toMutableSet().apply {
             if (contains(path)) remove(path) else add(path)
         }
         persistFav()
     }
 
     override suspend fun addFavorite(path: String) {
-        favoritesState.value = favoritesState.value + path
+        favoritesState.value = loadSet(FAV_KEY) + path
         persistFav()
     }
 
     override suspend fun removeFavorite(path: String) {
-        favoritesState.value = favoritesState.value - path
+        favoritesState.value = loadSet(FAV_KEY) - path
         persistFav()
     }
 
     override suspend fun updatePath(oldPath: String, newPath: String) {
-        favoritesState.value = favoritesState.value.map { it.replaceMovedPath(oldPath, newPath) }.toSet()
-        recentState.value = recentState.value.map { it.replaceMovedPath(oldPath, newPath) }
+        favoritesState.value = loadSet(FAV_KEY).map { it.replaceMovedPath(oldPath, newPath) }.toSet()
+        recentState.value = loadList(RECENT_KEY).map { it.replaceMovedPath(oldPath, newPath) }
         persistFav()
         BrowserStorage.setString(RECENT_KEY, json.encodeToString(recentState.value))
     }
 
     override suspend fun recordFileAccess(path: String) {
-        recentState.value = listOf(path) + recentState.value.filter { it != path }.take(9)
+        val latest = loadList(RECENT_KEY)
+        recentState.value = listOf(path) + latest.filter { it != path }.take(9)
         BrowserStorage.setString(RECENT_KEY, json.encodeToString(recentState.value))
     }
 

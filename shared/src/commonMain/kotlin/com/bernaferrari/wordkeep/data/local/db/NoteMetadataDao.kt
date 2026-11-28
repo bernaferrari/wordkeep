@@ -17,6 +17,9 @@ interface NoteMetadataDao {
     suspend fun upsertLabel(label: LabelEntity)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLabel(label: LabelEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertNoteLabelCrossRef(crossRef: NoteLabelCrossRef)
 
     @Query("SELECT * FROM notes WHERE path = :path LIMIT 1")
@@ -63,4 +66,27 @@ interface NoteMetadataDao {
 
     @Query("DELETE FROM notes WHERE id = :id")
     suspend fun deleteNote(id: Long)
+
+    @Transaction
+    suspend fun replaceLabelsForNote(noteId: Long, labelNames: List<String>) {
+        clearLabelsForNote(noteId)
+        labelNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach { labelName ->
+            insertLabel(LabelEntity(name = labelName))
+            val stored = getLabelByName(labelName)
+            if (stored != null) {
+                insertNoteLabelCrossRef(NoteLabelCrossRef(noteId = noteId, labelId = stored.id))
+            }
+        }
+    }
+
+    @Transaction
+    suspend fun moveNotePath(oldPath: String, newPath: String) {
+        if (oldPath == newPath) return
+        val existing = getNoteByPath(oldPath) ?: return
+        val conflicting = getNoteByPath(newPath)
+        if (conflicting != null && conflicting.id != existing.id) {
+            deleteNote(conflicting.id)
+        }
+        updateNotePath(existing.id, newPath, existing.updatedAt)
+    }
 }

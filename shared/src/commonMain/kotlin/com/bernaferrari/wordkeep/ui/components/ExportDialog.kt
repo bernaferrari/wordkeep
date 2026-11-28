@@ -29,10 +29,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.bernaferrari.wordkeep.domain.service.ShareService
+import com.bernaferrari.wordkeep.ui.components.UserMessageManager
 import kotlinx.coroutines.launch
 import markor.shared.generated.resources.Res
 import markor.shared.generated.resources.export
@@ -64,10 +67,12 @@ fun ExportDialog(
     onShareHtml: () -> Unit = {},
     onPrint: () -> Unit = {},
     onShareMarkdown: () -> Unit = {},
-    shareService: ShareService = koinInject()
+    shareService: ShareService = koinInject(),
+    userMessageManager: UserMessageManager = koinInject()
 ) {
     var isExporting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val clipboardManager = LocalClipboardManager.current
     val shareMarkdownTitle = stringResource(Res.string.share_as_markdown)
     val shareMarkdownDescription = stringResource(Res.string.share_as_markdown_description)
     val shareTextTitle = stringResource(Res.string.share_as_text)
@@ -77,6 +82,11 @@ fun ExportDialog(
     val copyDescription = stringResource(Res.string.copy_to_clipboard_description)
 
     val exportOptions = remember(
+        fileName,
+        markdownContent,
+        clipboardManager,
+        shareService,
+        userMessageManager,
         shareMarkdownTitle,
         shareMarkdownDescription,
         shareTextTitle,
@@ -116,7 +126,7 @@ fun ExportDialog(
                         isExporting = true
                         try {
                             shareService.shareText(markdownContent, shareTextLabel)
-                            onShareMarkdown()
+                            onDismiss()
                         } finally {
                             isExporting = false
                         }
@@ -128,7 +138,9 @@ fun ExportDialog(
                 subtitle = copyDescription,
                 icon = MaterialSymbols.Filled.ContentCopy,
                 onClick = {
-                    onShareMarkdown()
+                    clipboardManager.setText(AnnotatedString(markdownContent))
+                    userMessageManager.success(copyTitle)
+                    onDismiss()
                 }
             )
         )
@@ -252,11 +264,12 @@ private fun ExportOptionItem(
  * Multiplatform-compatible version.
  */
 fun generateSimpleHtml(title: String, markdown: String): String {
-    val processedHtml = markdown
+    val safeTitle = escapeHtml(title)
+    val processedHtml = escapeHtml(markdown)
         .replace(Regex("\\*\\*(.+?)\\*\\*")) { "<b>${it.groupValues[1]}</b>" }
         .replace(Regex("\\*(.+?)\\*")) { "<i>${it.groupValues[1]}</i>" }
-        .replace(Regex("`(.+?)`")) { "<code>${it.groupValues[1]}</code>" }
         .replace(Regex("```\\n([\\s\\S]+?)```")) { "<pre>${it.groupValues[1]}</pre>" }
+        .replace(Regex("`(.+?)`")) { "<code>${it.groupValues[1]}</code>" }
         .replace(
             Regex(
                 "^(#{1})\\s+(.+)$",
@@ -277,11 +290,18 @@ fun generateSimpleHtml(title: String, markdown: String): String {
         ) { "<h3>${it.groupValues[2]}</h3>" }
         .replace(
             Regex(
-                "^>\\s+(.+)$",
+                "^&gt;\\s+(.+)$",
                 RegexOption.MULTILINE
             )
         ) { "<blockquote>${it.groupValues[1]}</blockquote>" }
-        .replace(Regex("\\[([^\\]]+)\\]\\(([^\\)]+)\\)")) { "<a href=\"${it.groupValues[2]}\">${it.groupValues[1]}</a>" }
+        .replace(Regex("\\[([^\\]]+)\\]\\(([^\\)]+)\\)")) { match ->
+            val label = match.groupValues[1]
+            val url = match.groupValues[2].trim()
+            val hasScheme = ':' in url.substringBefore('/').substringBefore('?').substringBefore('#')
+            val scheme = if (hasScheme) url.substringBefore(':').lowercase() else ""
+            val isSafeUrl = !hasScheme || scheme in setOf("http", "https", "mailto")
+            if (!isSafeUrl) label else "<a href=\"$url\">$label</a>"
+        }
         .replace("\n", "<br/>")
 
     return """
@@ -289,7 +309,7 @@ fun generateSimpleHtml(title: String, markdown: String): String {
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>$title</title>
+    <title>$safeTitle</title>
     <style>
         body { font-family: sans-serif; line-height: 1.6; padding: 20px; max-width: 800px; margin: 0 auto; }
         h1 { color: #333; border-bottom: 1px solid #ddd; }
@@ -301,9 +321,22 @@ fun generateSimpleHtml(title: String, markdown: String): String {
     </style>
 </head>
 <body>
-    <h1>$title</h1>
+    <h1>$safeTitle</h1>
     $processedHtml
 </body>
 </html>
 """
+}
+
+private fun escapeHtml(value: String): String = buildString(value.length) {
+    value.forEach { char ->
+        when (char) {
+            '&' -> append("&amp;")
+            '<' -> append("&lt;")
+            '>' -> append("&gt;")
+            '"' -> append("&quot;")
+            '\'' -> append("&#39;")
+            else -> append(char)
+        }
+    }
 }

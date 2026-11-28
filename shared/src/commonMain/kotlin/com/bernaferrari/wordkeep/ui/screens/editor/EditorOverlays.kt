@@ -4,9 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -20,11 +22,17 @@ import com.bernaferrari.wordkeep.ui.components.OutlineItem
 import com.bernaferrari.wordkeep.ui.components.OutlinePanel
 import com.bernaferrari.wordkeep.ui.components.SlashCommandMenu
 import com.bernaferrari.wordkeep.ui.components.applySlashCommand
+import com.bernaferrari.wordkeep.ui.viewmodel.EditorConflictState
 import markor.shared.generated.resources.Res
-import markor.shared.generated.resources.share_markdown
 import markor.shared.generated.resources.characters_no_spaces_with_arg
 import markor.shared.generated.resources.characters_with_arg
 import markor.shared.generated.resources.close
+import markor.shared.generated.resources.conflict_detected_message
+import markor.shared.generated.resources.conflict_detected_message_with_copy
+import markor.shared.generated.resources.conflict_detected_title
+import markor.shared.generated.resources.conflict_keep_both
+import markor.shared.generated.resources.conflict_load_external
+import markor.shared.generated.resources.conflict_overwrite
 import markor.shared.generated.resources.document_info
 import markor.shared.generated.resources.headings_with_arg
 import markor.shared.generated.resources.lines_with_arg
@@ -51,6 +59,7 @@ internal fun EditorOverlays(
     documentInfoStats: DocumentInfoStats,
     undoRedo: EditorUndoRedoState,
     shareService: ShareService,
+    conflictState: EditorConflictState?,
     onContentChange: (TextFieldValue) -> Unit,
     onDismissSearch: () -> Unit,
     onDismissExport: () -> Unit,
@@ -58,14 +67,58 @@ internal fun EditorOverlays(
     onDismissDocumentInfo: () -> Unit,
     onDismissColorSheet: () -> Unit,
     onColorSelected: (Int?) -> Unit,
+    onResolveConflictKeepBoth: () -> Unit,
+    onResolveConflictLoadExternal: () -> Unit,
+    onResolveConflictOverwrite: () -> Unit,
 ) {
-    val shareMarkdownTitle = stringResource(Res.string.share_markdown)
+    if (conflictState != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(Res.string.conflict_detected_title)) },
+            text = {
+                val copyName = conflictState.conflictCopyPath?.name
+                Text(
+                    if (copyName != null) {
+                        stringResource(Res.string.conflict_detected_message_with_copy, copyName)
+                    } else {
+                        stringResource(Res.string.conflict_detected_message)
+                    },
+                )
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Button(
+                        onClick = onResolveConflictKeepBoth,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(Res.string.conflict_keep_both))
+                    }
+                    TextButton(
+                        onClick = onResolveConflictLoadExternal,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(Res.string.conflict_load_external))
+                    }
+                    TextButton(
+                        onClick = onResolveConflictOverwrite,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(Res.string.conflict_overwrite))
+                    }
+                }
+            },
+        )
+    }
     if (showSearchDialog) {
         AdvancedSearchReplaceDialog(
             onDismiss = onDismissSearch,
             onFindNext = { query ->
                 val text = content.text
-                val startIndex = content.selection.end
+                val startIndex = content.selection.max.coerceIn(0, text.length)
                 var index = text.indexOf(query, startIndex, ignoreCase = true)
                 if (index == -1) {
                     index = text.indexOf(query, 0, ignoreCase = true)
@@ -79,23 +132,25 @@ internal fun EditorOverlays(
             onReplace = { query, replacement ->
                 val text = content.text
                 val selection = content.selection
-                val selectedText = if (selection.min != selection.max) {
-                    text.substring(selection.min, selection.max)
+                val selectionMin = selection.min.coerceIn(0, text.length)
+                val selectionMax = selection.max.coerceIn(0, text.length)
+                val selectedText = if (selectionMin != selectionMax) {
+                    text.substring(selectionMin, selectionMax)
                 } else {
                     ""
                 }
 
                 if (selectedText.equals(query, ignoreCase = true)) {
-                    val newText = text.replaceRange(selection.min, selection.max, replacement)
+                    val newText = text.replaceRange(selectionMin, selectionMax, replacement)
                     undoRedo.pushImmediate(content)
                     onContentChange(
                         content.copy(
                             text = newText,
-                            selection = TextRange(selection.min + replacement.length),
+                            selection = TextRange(selectionMin + replacement.length),
                         ),
                     )
                 } else {
-                    val startIndex = content.selection.end
+                    val startIndex = content.selection.max.coerceIn(0, text.length)
                     var index = text.indexOf(query, startIndex, ignoreCase = true)
                     if (index == -1) index = text.indexOf(query, 0, ignoreCase = true)
                     if (index != -1) {
@@ -109,7 +164,15 @@ internal fun EditorOverlays(
                 val newText = content.text.replace(query, replacement, ignoreCase = true)
                 if (newText != content.text) {
                     undoRedo.pushImmediate(content)
-                    onContentChange(content.copy(text = newText))
+                    onContentChange(
+                        content.copy(
+                            text = newText,
+                            selection = TextRange(
+                                content.selection.start.coerceIn(0, newText.length),
+                                content.selection.end.coerceIn(0, newText.length),
+                            ),
+                        ),
+                    )
                 }
             },
         )
@@ -135,15 +198,8 @@ internal fun EditorOverlays(
             onDismiss = onDismissExport,
             onShareHtml = onDismissExport,
             onPrint = onDismissExport,
-            onShareMarkdown = {
-                onDismissExport()
-                shareService.shareFile(
-                    fileName = doc.name,
-                    content = content.text.encodeToByteArray(),
-                    title = shareMarkdownTitle,
-                    mimeType = "text/markdown",
-                )
-            },
+            onShareMarkdown = onDismissExport,
+            shareService = shareService,
         )
     }
 
@@ -152,7 +208,7 @@ internal fun EditorOverlays(
             items = outlineItems,
             currentCharOffset = content.selection.start,
             onItemClick = { item ->
-                onContentChange(content.copy(selection = TextRange(item.charOffset)))
+                onContentChange(content.copy(selection = TextRange(item.charOffset.coerceIn(0, content.text.length))))
             },
             onDismiss = onDismissOutline,
         )

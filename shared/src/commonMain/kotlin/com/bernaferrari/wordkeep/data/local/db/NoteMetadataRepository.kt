@@ -32,11 +32,10 @@ internal class NoteMetadataRepository(
     }
 
     override suspend fun getNoteByPath(path: String): NoteMetadata? =
-        dao.getNoteByPath(path)?.toDomain()
+        dao.getNoteWithLabelsByPath(path)?.toDomain()
 
     override suspend fun updatePath(oldPath: String, newPath: String, nowMillis: Long) {
-        val existing = dao.getNoteByPath(oldPath) ?: return
-        dao.updateNotePath(existing.id, newPath, existing.updatedAt)
+        dao.moveNotePath(oldPath, newPath)
     }
 
     override suspend fun deleteByPath(path: String) {
@@ -53,16 +52,7 @@ internal class NoteMetadataRepository(
     }
 
     private suspend fun setLabelsForNote(noteId: Long, labels: List<String>) {
-        dao.clearLabelsForNote(noteId)
-        labels.distinct().forEach { labelName ->
-            dao.upsertLabel(LabelEntity(name = labelName))
-            val stored = dao.getLabelByName(labelName)
-            if (stored != null) {
-                dao.insertNoteLabelCrossRef(
-                    NoteLabelCrossRef(noteId = noteId, labelId = stored.id)
-                )
-            }
-        }
+        dao.replaceLabelsForNote(noteId, labels)
     }
 
     override suspend fun setColor(path: String, color: Int?) {

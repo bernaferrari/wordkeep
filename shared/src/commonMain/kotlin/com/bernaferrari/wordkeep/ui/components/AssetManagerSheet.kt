@@ -90,6 +90,8 @@ fun AssetManagerSheet(
     var loadError by remember { mutableStateOf<String?>(null) }
     var selectedAssets by remember { mutableStateOf<Set<Path>>(emptySet()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val allOrphanedAssetsSelected = orphanedAssets.isNotEmpty() &&
+        selectedAssets == orphanedAssets.mapTo(hashSetOf()) { it.path }
 
     // Load assets
     LaunchedEffect(filePath, content) {
@@ -112,7 +114,7 @@ fun AssetManagerSheet(
             title = {
                 Text(
                     stringResource(
-                        if (selectedAssets.size == orphanedAssets.size && orphanedAssets.isNotEmpty()) {
+                        if (allOrphanedAssetsSelected) {
                             Res.string.delete_all_orphaned_images_question
                         } else {
                             Res.string.delete_selected_images_question
@@ -273,7 +275,7 @@ fun AssetManagerSheet(
                         OutlinedButton(
                             onClick = {
                                 selectedAssets =
-                                    if (selectedAssets == orphanedAssets.map { it.path }.toSet()) {
+                                    if (allOrphanedAssetsSelected) {
                                         emptySet()
                                     } else {
                                         orphanedAssets.map { it.path }.toSet()
@@ -282,14 +284,14 @@ fun AssetManagerSheet(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                if (selectedAssets.size == orphanedAssets.size) MaterialSymbols.Filled.Close else MaterialSymbols.Filled.SelectAll,
+                                if (allOrphanedAssetsSelected) MaterialSymbols.Filled.Close else MaterialSymbols.Filled.SelectAll,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 stringResource(
-                                    if (selectedAssets.size == orphanedAssets.size) {
+                                    if (allOrphanedAssetsSelected) {
                                         Res.string.deselect_all
                                     } else {
                                         Res.string.select_unused

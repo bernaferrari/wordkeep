@@ -3,37 +3,60 @@ package com.bernaferrari.wordkeep.domain.usecase
 import com.bernaferrari.wordkeep.domain.model.isNoteFileName
 import com.bernaferrari.wordkeep.domain.repository.IFileRepository
 import com.bernaferrari.wordkeep.domain.repository.INoteMetadataRepository
+import com.bernaferrari.wordkeep.domain.repository.MetadataReconciliationState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okio.Path
 import okio.Path.Companion.toPath
 import org.koin.core.annotation.Single
-import kotlin.time.TimeSource
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 @Single
 class IndexNoteMetadataUseCase(
     private val fileRepository: IFileRepository,
     private val metadataRepository: INoteMetadataRepository,
+    private val reconciliationState: MetadataReconciliationState,
 ) {
     private val mutex = Mutex()
     private var lastScan: Pair<Path, TimeSource.Monotonic.ValueTimeMark>? = null
 
     suspend operator fun invoke(root: Path) = mutex.withLock {
+        val pending = reconciliationState.snapshot()
         val previous = lastScan
-        if (previous?.first == root && previous.second.elapsedNow() < 10.seconds) return@withLock
+        if (!pending.hasPendingWork && previous?.first == root && previous.second.elapsedNow() < 10.seconds) {
+            return@withLock
+        }
+
         val existing = metadataRepository.observeNotes().first().associateBy { it.path }
         val files = fileRepository.listFilesRecursively(root, includePreview = false)
             .filter { isNoteFileName(it.name) }
         val indexed = files.mapTo(hashSetOf()) { it.path.toString() }
+        val reconciledPaths = mutableSetOf<String>()
+        var skippedDirtyFile = false
+        var anyFailure = false
 
         for (file in files) {
             val path = file.path.toString()
-            if (existing[path]?.updatedAt == file.lastModified) continue
-            val content = fileRepository.readText(file.path) ?: continue
-            if (fileRepository.isFile(file.path)) {
+            val dirty = path in pending.dirtyPaths
+            if (!dirty && existing[path]?.updatedAt == file.lastModified) continue
+
+            val content = fileRepository.readText(file.path)
+            if (content == null || !fileRepository.isFile(file.path)) {
+                if (dirty) skippedDirtyFile = true
+                continue
+            }
+
+            try {
                 metadataRepository.upsertFromContent(path, content, file.lastModified)
+                if (dirty) reconciledPaths += path
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (dirty) skippedDirtyFile = true
+                anyFailure = true
             }
         }
 
@@ -41,8 +64,31 @@ class IndexNoteMetadataUseCase(
             val file = path.toPath()
             val relative = runCatching { file.relativeTo(root) }.getOrNull() ?: continue
             if (relative.segments.isEmpty() || relative.segments.any { it == ".." || it.startsWith(".") }) continue
-            if (!fileRepository.isFile(file)) metadataRepository.deleteByPath(path)
+            if (!fileRepository.isFile(file)) {
+                try {
+                    metadataRepository.deleteByPath(path)
+                    if (path in pending.dirtyPaths) reconciledPaths += path
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    if (path in pending.dirtyPaths) skippedDirtyFile = true
+                    anyFailure = true
+                }
+            }
         }
+
+        for (path in pending.dirtyPaths) {
+            if (path in indexed || path in existing.keys) continue
+            val file = path.toPath()
+            val relative = runCatching { file.relativeTo(root) }.getOrNull() ?: continue
+            if (relative.segments.isEmpty() || relative.segments.any { it == ".." || it.startsWith(".") }) continue
+            reconciledPaths += path
+        }
+
+        reconciliationState.clear(
+            reconciledPaths = reconciledPaths,
+            clearedFullScan = pending.fullScanNeeded && !anyFailure && !skippedDirtyFile,
+        )
         lastScan = root to TimeSource.Monotonic.markNow()
     }
 }

@@ -15,3 +15,30 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew :shared:jvmTest --no-daemon
+
+  android-build-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - run: >-
+          ./gradlew :shared:testAndroidHostTest
+          :app:testFlavorDefaultDebugUnitTest
+          :app:assembleFlavorDefaultDebug --no-daemon
+
+  ios-build-and-tests:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - run: >-
+          ./gradlew :shared:iosSimulatorArm64Test
+          :shared:linkDebugFrameworkIosSimulatorArm64 --no-daemon

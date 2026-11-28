@@ -12,8 +12,8 @@ import org.koin.core.annotation.Single
 /**
  * Web platform DI — Room 3 + WebWorkerSQLiteDriver (OPFS).
  *
- * Notebook **files** still use the localStorage-backed FakeFileSystem; Room owns
- * structured note metadata (pins, colors, labels) like other platforms.
+ * Notebook **files** use the localStorage-backed copy-on-write KeyValueFileSystem;
+ * Room owns structured note metadata (pins, colors, labels) like other platforms.
  */
 @Module
 actual class PlatformDiModule {

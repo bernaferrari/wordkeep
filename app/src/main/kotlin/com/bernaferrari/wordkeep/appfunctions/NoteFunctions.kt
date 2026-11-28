@@ -8,12 +8,13 @@ import androidx.appfunctions.AppFunctionInvalidArgumentException
 import androidx.appfunctions.AppFunctionSerializable
 import androidx.appfunctions.AppFunctionService
 import androidx.appfunctions.AppFunctionServiceEntryPoint
-import com.bernaferrari.wordkeep.domain.model.Document
 import com.bernaferrari.wordkeep.domain.model.isNoteFileName
 import com.bernaferrari.wordkeep.domain.repository.FileInfo
+import com.bernaferrari.wordkeep.domain.repository.DocumentSaveResult
 import com.bernaferrari.wordkeep.domain.repository.IDocumentRepository
 import com.bernaferrari.wordkeep.domain.repository.IFileRepository
 import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import okio.Path
 import okio.Path.Companion.toPath
@@ -125,18 +126,40 @@ abstract class NoteFunctions : AppFunctionService(), KoinComponent {
         }
 
         val quickNotePath = settingsRepository.getQuickNoteFilePath.first()
-        val path = if (quickNotePath.isNotEmpty()) {
-            quickNotePath.toPath()
+        val path: Path
+        var persistQuickNotePath = false
+        if (quickNotePath.isNotEmpty()) {
+            path = quickNotePath.toPath()
         } else {
             val notebook = getNotebookPath()
-            fileRepository.createFileWithContent(notebook, "quicknote.md", "")
-                ?: throw AppFunctionAppUnknownException("Failed to create quick note")
+            val defaultPath = notebook / "quicknote.md"
+            path = if (documentRepository.documentExists(defaultPath)) {
+                defaultPath
+            } else {
+                fileRepository.createFileWithContent(notebook, "quicknote.md", "")
+                    ?: throw AppFunctionAppUnknownException("Failed to create quick note")
+            }
+            persistQuickNotePath = true
         }
 
-        val existing = documentRepository.readContent(path).orEmpty()
-        val updated = if (existing.isEmpty()) text else "$existing\n$text"
-        val document = Document.fromPath(path)
-        if (!documentRepository.saveDocument(document, updated)) {
+        if (!documentRepository.documentExists(path)) {
+            documentRepository.createDocument(path, "")
+                ?: throw AppFunctionAppUnknownException("Failed to create quick note")
+        }
+        if (persistQuickNotePath) {
+            try {
+                settingsRepository.setQuickNoteFilePath(path.toString())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+
+        val document = documentRepository.loadDocument(path)
+            ?: throw AppFunctionAppUnknownException("Failed to load quick note")
+        val updated = if (document.content.isEmpty()) text else "${document.content}\n$text"
+        val result = documentRepository.saveDocument(document, updated)
+        if (result !is DocumentSaveResult.Saved) {
             throw AppFunctionAppUnknownException("Failed to save quick note")
         }
 
@@ -172,9 +195,9 @@ abstract class NoteFunctions : AppFunctionService(), KoinComponent {
     }
 
     private fun sanitizeFileName(title: String): String {
-        return title.trim()
+        val sanitized = title.trim()
             .replace(Regex("""[\\/:*?"<>|]"""), "_")
-            .ifEmpty { "note" }
+        return if (sanitized.isEmpty() || sanitized == "." || sanitized == "..") "note" else sanitized
     }
 
     private companion object {

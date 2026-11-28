@@ -214,7 +214,7 @@ fun EditorScreen(
                     scope.launch {
                         if (viewModel.save(commitTitle = true)) {
                             viewModel.setArchived(!isArchived)
-                            onNavigateBack()
+                            navigateBack()
                         }
                     }
                 },
@@ -327,6 +327,7 @@ fun EditorScreen(
                 documentInfoStats = documentInfoStats,
                 undoRedo = undoRedo,
                 shareService = shareService,
+                conflictState = viewModel.conflictState,
                 onContentChange = { viewModel.updateContent(it) },
                 onDismissSearch = { showSearchDialog = false },
                 onDismissExport = { showExportDialog = false },
@@ -334,6 +335,9 @@ fun EditorScreen(
                 onDismissDocumentInfo = { showDocumentInfoDialog = false },
                 onDismissColorSheet = { showColorSheet = false },
                 onColorSelected = { color -> viewModel.setColor(color) },
+                onResolveConflictKeepBoth = { scope.launch { viewModel.resolveConflictKeepBoth() } },
+                onResolveConflictLoadExternal = { scope.launch { viewModel.resolveConflictLoadExternal() } },
+                onResolveConflictOverwrite = { scope.launch { viewModel.resolveConflictOverwrite() } },
             )
         }
     }

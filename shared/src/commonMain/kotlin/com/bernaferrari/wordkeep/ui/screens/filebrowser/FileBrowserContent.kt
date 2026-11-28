@@ -111,8 +111,10 @@ import com.bernaferrari.wordkeep.ui.screens.filebrowser.EmptyListState
 import com.bernaferrari.wordkeep.ui.screens.filebrowser.FileItem
 import com.bernaferrari.wordkeep.ui.viewmodel.FileBrowserViewModel
 import com.bernaferrari.wordkeep.ui.viewmodel.FileFilterMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import markor.shared.generated.resources.Res
 import markor.shared.generated.resources.back_to_with_arg
 import markor.shared.generated.resources.archive_is_empty
@@ -188,12 +190,18 @@ fun FileBrowserContent(
     // Load file content and check for assets async
     LaunchedEffect(selectedFileForAction) {
         if (selectedFileForAction != null && !selectedFileForAction!!.isDirectory) {
-            hasAssets = assetManager.hasAssetsFolder(selectedFileForAction!!.path)
-            fileContent = try {
-                platformFileSystem.read(selectedFileForAction!!.path) { readUtf8() }
-            } catch (e: Exception) {
-                ""
+            val path = selectedFileForAction!!.path
+            val (assetsPresent, content) = withContext(Dispatchers.Default) {
+                val assets = assetManager.hasAssetsFolder(path)
+                val text = try {
+                    platformFileSystem.read(path) { readUtf8() }
+                } catch (e: Exception) {
+                    ""
+                }
+                assets to text
             }
+            hasAssets = assetsPresent
+            fileContent = content
         } else {
             hasAssets = false
             fileContent = ""

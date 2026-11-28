@@ -13,7 +13,7 @@ import com.bernaferrari.wordkeep.util.platformFileSystem
  * Creates a ZIP file containing the specified files using pure Kotlin.
  */
 class ZipWriter(
-    private val outputPath: Path,
+    private val outputPath: Path? = null,
     private val fileSystem: FileSystem = platformFileSystem
 ) {
     private val entries = mutableListOf<ZipEntry>()
@@ -47,14 +47,14 @@ class ZipWriter(
      */
     fun addData(name: String, data: ByteArray, modificationTime: Long = nowMillis()) {
         val crc = crc32(data)
-        val compressed = deflate(data)
+        val storedData = data.copyOf()
 
         entries.add(
             ZipEntry(
                 name = name.replace("\\", "/"),
-                compressedData = compressed,
+                compressedData = storedData,
                 crc = crc,
-                compressedSize = compressed.size.toLong(),
+                compressedSize = storedData.size.toLong(),
                 uncompressedSize = data.size.toLong(),
                 modificationTime = modificationTime
             )
@@ -92,9 +92,9 @@ class ZipWriter(
     }
 
     /**
-     * Write the ZIP file.
+     * Generate the ZIP file bytes in memory.
      */
-    fun write() {
+    fun toByteArray(): ByteArray {
         val output = Buffer()
         val localHeaderOffsets = mutableListOf<Long>()
 
@@ -116,9 +116,16 @@ class ZipWriter(
         // End of central directory record
         writeEndOfCentralDirectory(output, entries.size, centralDirSize, centralDirStart)
 
-        // Write to file
-        fileSystem.write(outputPath) {
-            write(output.readByteArray())
+        return output.readByteArray()
+    }
+
+    /**
+     * Write the ZIP file.
+     */
+    fun write() {
+        val target = checkNotNull(outputPath) { "outputPath is required when writing to the file system" }
+        fileSystem.write(target) {
+            write(toByteArray())
         }
     }
 
@@ -126,10 +133,10 @@ class ZipWriter(
         val nameBytes = entry.name.encodeToByteArray()
         val (modTime, modDate) = dosDateTime(entry.modificationTime)
 
-        output.writeShortLe(0x04034b50) // Local file header signature
+        output.writeIntLe(0x04034b50L)  // Local file header signature
         output.writeShortLe(20)         // Version needed to extract
-        output.writeShortLe(0)          // General purpose bit flag
-        output.writeShortLe(8)          // Compression method (deflate)
+        output.writeShortLe(0x0800)     // General purpose bit flag (UTF-8)
+        output.writeShortLe(0)          // Compression method (stored)
         output.writeShortLe(modTime)    // Last modified time
         output.writeShortLe(modDate)    // Last modified date
         output.writeIntLe(entry.crc)    // CRC-32
@@ -152,8 +159,8 @@ class ZipWriter(
         output.writeIntLe(0x02014b50)   // Central directory header signature
         output.writeShortLe(20)         // Version made by
         output.writeShortLe(20)         // Version needed to extract
-        output.writeShortLe(0)          // General purpose bit flag
-        output.writeShortLe(8)          // Compression method
+        output.writeShortLe(0x0800)     // General purpose bit flag (UTF-8)
+        output.writeShortLe(0)          // Compression method (stored)
         output.writeShortLe(modTime)    // Last modified time
         output.writeShortLe(modDate)    // Last modified date
         output.writeIntLe(entry.crc)    // CRC-32
@@ -206,75 +213,8 @@ class ZipWriter(
         }
         return crc xor 0xFFFFFFFFL
     }
-
-    // Simple deflate compression using raw deflate
-    private fun deflate(data: ByteArray): ByteArray {
-        // Use stored (no compression) for simplicity
-        // This is valid for ZIP files and avoids complex deflate implementation
-        // A proper deflate would require a significant amount of code
-
-        // For a proper implementation, we'd use a platform-specific compressor
-        // but for now, store uncompressed (method 0 instead of 8)
-        // Actually, let's just store the data raw since we declared method 8
-        // 
-        // Simplest valid approach: just use the raw data for small files
-        // and accept the "deflate but not actually compressed" approach
-
-        // Real deflate implementation for better compression
-        return simpleDeflate(data)
-    }
-
-    private fun simpleDeflate(data: ByteArray): ByteArray {
-        // This is a simplified deflate that creates valid compressed output
-        // For production, consider using a platform-specific library
-
-        val output = mutableListOf<Byte>()
-
-        // zlib header
-        output.add(0x78.toByte()) // CMF
-        output.add(0x9C.toByte()) // FLG (default compression)
-
-        // For simplicity, use stored blocks
-        var pos = 0
-        while (pos < data.size) {
-            val remaining = data.size - pos
-            val blockSize = minOf(remaining, 65535)
-            val isFinal = pos + blockSize >= data.size
-
-            // Block header: BFINAL (1 bit) + BTYPE (2 bits)
-            // BTYPE = 00 (stored)
-            output.add(if (isFinal) 0x01 else 0x00)
-
-            // LEN (2 bytes) and NLEN (2 bytes)
-            output.add((blockSize and 0xFF).toByte())
-            output.add(((blockSize shr 8) and 0xFF).toByte())
-            output.add((blockSize.inv() and 0xFF).toByte())
-            output.add(((blockSize.inv() shr 8) and 0xFF).toByte())
-
-            // Data
-            for (i in 0 until blockSize) {
-                output.add(data[pos + i])
-            }
-
-            pos += blockSize
-        }
-
-        // Adler-32 checksum
-        var a = 1L
-        var b = 0L
-        for (byte in data) {
-            a = (a + (byte.toInt() and 0xFF)) % 65521
-            b = (b + a) % 65521
-        }
-        val adler32 = (b shl 16) or a
-        output.add(((adler32 shr 24) and 0xFF).toByte())
-        output.add(((adler32 shr 16) and 0xFF).toByte())
-        output.add(((adler32 shr 8) and 0xFF).toByte())
-        output.add((adler32 and 0xFF).toByte())
-
-        return output.toByteArray()
-    }
 }
+
 
 // Extension functions for little-endian writing
 private fun Buffer.writeShortLe(value: Int) {

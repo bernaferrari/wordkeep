@@ -106,7 +106,9 @@ class SettingsViewModel(
     }
 
     fun setNotebookDirectory(value: String) {
-        viewModelScope.launch { settingsRepository.setNotebookDirectory(value) }
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch { settingsRepository.setNotebookDirectory(trimmed) }
     }
 
     fun setQuickNotePath(value: String) {
@@ -142,7 +144,9 @@ class SettingsViewModel(
             settingsRepository.setTodoFilePath("$notebookDir/todo.txt")
             settingsRepository.setQuickNoteFilePath("$notebookDir/quicknote.md")
 
-            fileRepository.createDirectory(parent, notebookPath.name)
+            if (fileRepository.getFileInfo(notebookPath) == null) {
+                fileRepository.createDirectory(parent, notebookPath.name)
+            }
         }
     }
 

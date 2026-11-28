@@ -45,6 +45,8 @@ kotlin {
         minSdk = 26
         androidResources.enable = true
 
+        withHostTest {}
+
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)
         }
@@ -110,7 +112,9 @@ kotlin {
             implementation(libs.koin.compose.viewmodel)
             implementation(libs.androidx.navigation3.ui)
             implementation(libs.androidx.lifecycle.viewmodel.compose)
-            implementation(libs.coil.compose)
+            implementation("io.coil-kt.coil3:coil-compose:${libs.versions.coil.get()}") {
+                exclude(group = "org.jetbrains.skiko")
+            }
             // Room 3 common schema (entities/DAO/DB); drivers are platform-specific.
             implementation(libs.androidx.room.runtime)
         }
@@ -118,6 +122,7 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.junit)
             implementation(libs.kotlinx.coroutines.test)
+            implementation("com.squareup.okio:okio-fakefilesystem:${libs.versions.okio.get()}")
         }
         nativeStorageMain.dependencies {
             implementation(libs.androidx.datastore.preferences)
@@ -161,7 +166,6 @@ kotlin {
             implementation(kotlin("test"))
         }
         wasmJsMain.dependencies {
-            implementation("com.squareup.okio:okio-fakefilesystem:${libs.versions.okio.get()}")
             implementation("org.jetbrains.kotlinx:kotlinx-browser:0.5.0")
             // Room 3 web (official): WebWorkerSQLiteDriver + local worker package
             // https://developer.android.com/jetpack/androidx/releases/room3#3.0.0
