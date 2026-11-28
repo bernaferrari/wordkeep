@@ -112,14 +112,18 @@ class FileRepository(
             val metadata = fileSystem.metadata(path)
 
             val name = path.name
-            val extension = if (name.contains(".")) name.substringAfterLast(".") else ""
+            val dot = name.lastIndexOf('.')
+            val extension = if (dot > 0 && dot < name.lastIndex) name.substring(dot + 1) else ""
 
             val preview = if (includePreview && !metadata.isDirectory && isNoteFileName(name)) {
                 try {
                     fileSystem.read(path) {
                         val limit = 1500L
-                        val available = if (request(limit)) limit else buffer.size
-                        readUtf8(available)
+                        request(limit + 1)
+                        val buffered = buffer.size
+                        val truncated = buffered > limit
+                        val bytes = readByteArray(minOf(buffered, limit))
+                        decodeUtf8Preview(bytes, truncated)
                     }
                 } catch (e: Exception) {
                     null
@@ -361,4 +365,31 @@ class FileRepository(
         ).apply { this.fileSystem = fileSystem }
     }
 
+}
+
+/**
+ * Decode a possibly truncated UTF-8 byte array without emitting replacement characters
+ * for an incomplete multi-byte sequence at the truncation boundary.
+ */
+internal fun decodeUtf8Preview(bytes: ByteArray, truncated: Boolean): String {
+    if (!truncated || bytes.isEmpty()) return bytes.decodeToString()
+
+    var index = bytes.size - 1
+    val lowerBound = maxOf(0, bytes.size - 4)
+    while (index > lowerBound && (bytes[index].toInt() and 0xC0) == 0x80) {
+        index--
+    }
+    val lead = bytes[index].toInt() and 0xFF
+    val expectedLength = when {
+        lead and 0x80 == 0 -> 1
+        lead and 0xE0 == 0xC0 -> 2
+        lead and 0xF0 == 0xE0 -> 3
+        lead and 0xF8 == 0xF0 -> 4
+        else -> 1
+    }
+    return if (bytes.size - index < expectedLength) {
+        bytes.copyOf(index).decodeToString()
+    } else {
+        bytes.decodeToString()
+    }
 }

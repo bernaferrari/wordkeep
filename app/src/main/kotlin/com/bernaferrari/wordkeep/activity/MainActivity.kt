@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -15,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import com.bernaferrari.wordkeep.AppContent
 import com.bernaferrari.wordkeep.domain.repository.IDocumentRepository
 import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -42,6 +44,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (incomingDocument.path == null) {
             incomingDocument.path = savedInstanceState?.getString(STATE_INCOMING_PATH)
+            incomingDocument.requestNonce = savedInstanceState?.getLong(STATE_INCOMING_NONCE) ?: 0L
         }
 
         setContent {
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
                 systemInternalFilesDir = filesDir.absolutePath,
                 onExit = { finish() },
                 initialFilePath = incomingDocument.path,
+                initialFileRequestNonce = incomingDocument.requestNonce,
             )
         }
 
@@ -57,15 +61,31 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_INCOMING_PATH, incomingDocument.path)
+        outState.putLong(STATE_INCOMING_NONCE, incomingDocument.requestNonce)
         super.onSaveInstanceState(outState)
     }
 
     override fun onStop() {
         super.onStop()
         lifecycleScope.launch {
-            TodoWidget().updateAll(this@MainActivity)
-            RecentFilesWidget().updateAll(this@MainActivity)
-            MarkorNotesWidget().updateAll(this@MainActivity)
+            try {
+                TodoWidget().updateAll(this@MainActivity)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+            try {
+                RecentFilesWidget().updateAll(this@MainActivity)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+            try {
+                MarkorNotesWidget().updateAll(this@MainActivity)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -102,18 +122,23 @@ class MainActivity : ComponentActivity() {
         internal const val EXTRA_WIDGET_NOTE = "widget_note"
         internal const val EXTRA_NOTE_PATH = "note_path"
         private const val STATE_INCOMING_PATH = "incoming_path"
+        private const val STATE_INCOMING_NONCE = "incoming_nonce"
     }
 }
 
 
 internal class IncomingDocumentState : ViewModel() {
     var path by mutableStateOf<String?>(null)
+    var requestNonce by mutableLongStateOf(0L)
 
     fun open(resolve: suspend () -> String?) {
         viewModelScope.launch {
             try {
                 val opened = withContext(Dispatchers.IO) { resolve() }
-                if (opened != null) path = opened
+                if (opened != null) {
+                    requestNonce++
+                    path = opened
+                }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Exception) {

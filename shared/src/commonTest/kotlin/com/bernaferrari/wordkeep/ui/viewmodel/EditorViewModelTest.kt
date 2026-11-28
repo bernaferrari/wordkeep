@@ -231,6 +231,60 @@ class EditorViewModelTest {
         return fixture
     }
 
+@Test
+    fun load_preservesContentWhenMetadataLookupThrows() = runTest(dispatcher) {
+        val fixture = editorFixture()
+        fixture.documents.files[fixture.path] = "content"
+        val throwing = object : com.bernaferrari.wordkeep.domain.repository.INoteMetadataRepository by fixture.metadata {
+            override suspend fun getNoteByPath(path: String) = throw IllegalStateException("metadata boom")
+        }
+        val viewModel = EditorViewModel.createForTesting(
+            documentRepository = fixture.documents,
+            metadataRepository = throwing,
+            favoritesRepository = fixture.favorites,
+            messageManager = fixture.messages,
+        )
+
+        viewModel.load(fixture.path.toString())
+        advanceUntilIdle()
+
+        assertFalse(viewModel.isLoading)
+        assertEquals("content", viewModel.content.text)
+    }
+
+    @Test
+    fun load_preservesContentWhenFavoritesAccessThrows() = runTest(dispatcher) {
+        val fixture = editorFixture()
+        fixture.documents.files[fixture.path] = "content"
+        val throwing = object : com.bernaferrari.wordkeep.domain.repository.IFavoritesRepository by fixture.favorites {
+            override suspend fun recordFileAccess(path: String) = throw IllegalStateException("favorites boom")
+        }
+        val viewModel = EditorViewModel.createForTesting(
+            documentRepository = fixture.documents,
+            metadataRepository = fixture.metadata,
+            favoritesRepository = throwing,
+            messageManager = fixture.messages,
+        )
+
+        viewModel.load(fixture.path.toString())
+        advanceUntilIdle()
+
+        assertFalse(viewModel.isLoading)
+        assertEquals("content", viewModel.content.text)
+    }
+
+    @Test
+    fun load_dotfileKeepsFullTitle() = runTest(dispatcher) {
+        val fixture = editorFixture()
+        val dotfile = "/notes/.env".toPath()
+        fixture.documents.files[dotfile] = "SECRET=1"
+
+        fixture.viewModel.load(dotfile.toString())
+        advanceUntilIdle()
+
+        assertEquals(".env", fixture.viewModel.titleInput)
+    }
+
     private fun editorFixture(): EditorFixture {
         val documents = FakeDocumentRepository()
         val metadata = InMemoryNoteMetadataRepository()

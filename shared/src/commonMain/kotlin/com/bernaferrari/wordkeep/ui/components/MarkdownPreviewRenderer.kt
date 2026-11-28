@@ -66,8 +66,44 @@ private fun renderMarkdown(
         accentColorOverride = accentColorOverride
     )
 
+    var insideFence = false
+    var fenceChar = '`'
+    var fenceLength = 0
+
     lines.forEachIndexed { index, line ->
         if (index > 0) builder.append("\n")
+
+        val marker = markdownFenceMarker(line)
+        val openingMarker = if (!insideFence) marker?.takeIf { it.canOpen } else null
+        val isFenceContent = insideFence || openingMarker != null
+
+        if (isFenceContent) {
+            if (line.isNotEmpty()) {
+                val start = builder.length
+                builder.append(line)
+                builder.addStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        background = palette.codeBackground,
+                        brush = SolidColor(palette.codeText),
+                    ),
+                    start,
+                    builder.length,
+                )
+            }
+
+            if (openingMarker != null) {
+                insideFence = true
+                fenceChar = openingMarker.char
+                fenceLength = openingMarker.length
+            } else if (
+                insideFence && marker != null && marker.canClose &&
+                marker.char == fenceChar && marker.length >= fenceLength
+            ) {
+                insideFence = false
+            }
+            return@forEachIndexed
+        }
 
         var content = line
         var lineStyle: SpanStyle? = null
@@ -154,80 +190,178 @@ private data class InlineResult(
  * This properly removes markers instead of making them transparent.
  */
 private fun processInlineStyles(text: String, palette: MarkdownColorPalette): InlineResult {
+    val output = StringBuilder()
     val styles = mutableListOf<Pair<SpanStyle, IntRange>>()
-    var result = text
-    var offset = 0
+    parseInlineSegment(text, 0, text.length, output, styles, palette)
+    val result = output.toString()
+    return InlineResult(
+        text = result,
+        styles = styles.filter { (_, range) ->
+            range.first >= 0 && range.first <= range.last && range.last < result.length
+        }
+    )
+}
 
-    // Process in order: strikethrough, bold, italic, code
-    // Each pass updates 'result' and tracks style positions
+private fun parseInlineSegment(
+    text: String,
+    start: Int,
+    end: Int,
+    output: StringBuilder,
+    styles: MutableList<Pair<SpanStyle, IntRange>>,
+    palette: MarkdownColorPalette,
+) {
+    var i = start
+    while (i < end) {
+        when {
+            text[i] == '`' -> {
+                val close = findClosingChar(text, '`', i + 1, end)
+                if (close > i + 1) {
+                    val outStart = output.length
+                    output.append(text.substring(i + 1, close))
+                    val outEnd = output.length
+                    if (outEnd > outStart) {
+                        styles.add(
+                            SpanStyle(
+                                fontFamily = FontFamily.Monospace,
+                                background = palette.codeBackground,
+                                brush = SolidColor(palette.codeText),
+                            ) to (outStart until outEnd)
+                        )
+                    }
+                    i = close + 1
+                } else {
+                    output.append(text[i])
+                    i++
+                }
+            }
 
-    // Strikethrough ~~text~~
-    Regex("~~(.+?)~~").findAll(result).toList().reversed().forEach { match ->
-        val content = match.groupValues[1]
-        val startPos = match.range.first
-        val endPos = startPos + content.length - 1
+            text.startsWith("~~", i) -> {
+                val close = findClosingString(text, "~~", i + 2, end)
+                if (close > i + 2) {
+                    val outStart = output.length
+                    parseInlineSegment(text, i + 2, close, output, styles, palette)
+                    val outEnd = output.length
+                    if (outEnd > outStart) {
+                        styles.add(SpanStyle(textDecoration = TextDecoration.LineThrough) to (outStart until outEnd))
+                    }
+                    i = close + 2
+                } else {
+                    output.append(text[i])
+                    i++
+                }
+            }
 
-        // Replace ~~content~~ with content
-        result = result.substring(
-            0,
-            match.range.first
-        ) + content + result.substring(match.range.last + 1)
+            text.startsWith("**", i) || text.startsWith("__", i) -> {
+                val delimiter = text.substring(i, i + 2)
+                val close = findClosingString(text, delimiter, i + 2, end)
+                if (close > i + 2) {
+                    val outStart = output.length
+                    parseInlineSegment(text, i + 2, close, output, styles, palette)
+                    val outEnd = output.length
+                    if (outEnd > outStart) {
+                        styles.add(SpanStyle(fontWeight = FontWeight.Bold) to (outStart until outEnd))
+                    }
+                    i = close + 2
+                } else {
+                    output.append(text[i])
+                    i++
+                }
+            }
 
-        styles.add(SpanStyle(textDecoration = TextDecoration.LineThrough) to (startPos..endPos))
+            canOpenItalic(text, i, end) -> {
+                val delimiter = text[i]
+                val close = findItalicClose(text, i + 1, end, delimiter)
+                if (close > i + 1) {
+                    val outStart = output.length
+                    parseInlineSegment(text, i + 1, close, output, styles, palette)
+                    val outEnd = output.length
+                    if (outEnd > outStart) {
+                        styles.add(SpanStyle(fontStyle = FontStyle.Italic) to (outStart until outEnd))
+                    }
+                    i = close + 1
+                } else {
+                    output.append(text[i])
+                    i++
+                }
+            }
+
+            else -> {
+                output.append(text[i])
+                i++
+            }
+        }
     }
+}
 
-    // Bold **text** or __text__
-    Regex("(\\*\\*|__)(.+?)\\1").findAll(result).toList().reversed().forEach { match ->
-        val content = match.groupValues[2]
-        val startPos = match.range.first
-        val endPos = startPos + content.length - 1
-
-        result = result.substring(
-            0,
-            match.range.first
-        ) + content + result.substring(match.range.last + 1)
-
-        styles.add(SpanStyle(fontWeight = FontWeight.Bold) to (startPos..endPos))
+private fun findClosingChar(text: String, delimiter: Char, from: Int, end: Int): Int {
+    var index = from
+    while (index < end) {
+        if (text[index] == delimiter) return index
+        index++
     }
+    return -1
+}
 
-    // Italic *text* or _text_ (avoiding ** and __)
-    Regex("(?<!\\*)(\\*)(?!\\*)(.+?)(?<!\\*)(\\*)(?!\\*)|(?<!_)(_)(?!_)(.+?)(?<!_)(_)(?!_)").findAll(
-        result
-    ).toList().reversed().forEach { match ->
-        val content =
-            if (match.groupValues[2].isNotEmpty()) match.groupValues[2] else match.groupValues[5]
-        val startPos = match.range.first
-        val endPos = startPos + content.length - 1
+private fun findClosingString(text: String, delimiter: String, from: Int, end: Int): Int {
+    val index = text.indexOf(delimiter, from)
+    return if (index != -1 && index + delimiter.length <= end) index else -1
+}
 
-        result = result.substring(
-            0,
-            match.range.first
-        ) + content + result.substring(match.range.last + 1)
-
-        styles.add(SpanStyle(fontStyle = FontStyle.Italic) to (startPos..endPos))
+private fun canOpenItalic(text: String, index: Int, end: Int): Boolean {
+    if (index >= end) return false
+    return when (text[index]) {
+        '*' -> index + 1 < end && text[index + 1] != '*'
+        '_' -> {
+            val previousIsWord = index > 0 && text[index - 1].isLetterOrDigit()
+            index + 1 < end && text[index + 1] != '_' && !previousIsWord
+        }
+        else -> false
     }
+}
 
-    // Inline code `text`
-    Regex("`([^`]+)`").findAll(result).toList().reversed().forEach { match ->
-        val content = match.groupValues[1]
-        val startPos = match.range.first
-        val endPos = startPos + content.length - 1
-
-        result = result.substring(
-            0,
-            match.range.first
-        ) + content + result.substring(match.range.last + 1)
-
-        styles.add(
-            SpanStyle(
-                fontFamily = FontFamily.Monospace,
-                background = palette.codeBackground,
-                brush = SolidColor(palette.codeText),
-            ) to (startPos..endPos)
-        )
+private fun findItalicClose(text: String, from: Int, end: Int, delimiter: Char): Int {
+    var index = from
+    while (index < end) {
+        if (text[index] == delimiter) {
+            val touchesDoubleDelimiter =
+                (index > 0 && text[index - 1] == delimiter) ||
+                    (index + 1 < end && text[index + 1] == delimiter)
+            if (!touchesDoubleDelimiter) {
+                val content = text.substring(from, index)
+                val hasValidContent = content.isNotEmpty() &&
+                    !content.first().isWhitespace() &&
+                    !content.last().isWhitespace()
+                val validUnderscoreBoundary = delimiter != '_' ||
+                    index + 1 >= end ||
+                    !text[index + 1].isLetterOrDigit()
+                if (hasValidContent && validUnderscoreBoundary) return index
+            }
+        }
+        index++
     }
+    return -1
+}
 
-    return InlineResult(result, styles)
+internal data class FenceMarker(
+    val char: Char,
+    val length: Int,
+    val canOpen: Boolean,
+    val canClose: Boolean,
+)
+
+internal fun markdownFenceMarker(line: String): FenceMarker? {
+    val trimmed = line.trimStart()
+    val fenceChar = trimmed.firstOrNull() ?: return null
+    if (fenceChar != '`' && fenceChar != '~') return null
+    val length = trimmed.takeWhile { it == fenceChar }.length
+    if (length < 3) return null
+    val rest = trimmed.substring(length)
+    return FenceMarker(
+        char = fenceChar,
+        length = length,
+        canOpen = fenceChar == '~' || '`' !in rest,
+        canClose = rest.isBlank(),
+    )
 }
 
 /**

@@ -73,8 +73,11 @@ class DocumentRepository(
 
             val lastModified = metadata.lastModifiedAtMillis ?: 0L
 
+            val notebook = settingsRepository.getNotebookDirectory.first()
+                .ifBlank { defaultNotebookPath }
+                .toPath()
             val todo = settingsRepository.getTodoFilePath.first()
-                .ifEmpty { (defaultNotebookPath.toPath() / "todo.txt").toString() }
+                .ifEmpty { (notebook / "todo.txt").toString() }
             val document = Document.fromPath(path).copy(content = content, lastModified = lastModified)
             if (todo.toPath() == path) document.copy(format = DocumentFormat.TODOTXT)
             else document

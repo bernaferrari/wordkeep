@@ -16,6 +16,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -59,8 +61,9 @@ internal fun PreviewTab(
         buildPreviewBlocks(content, filePath)
     }
     val emptyMessage = stringResource(Res.string.nothing_to_preview)
+    val currentOnTapToEdit by rememberUpdatedState(onTapToEdit)
     val styledText =
-        remember<AnnotatedString>(content, colorScheme, backgroundColor, noteAccentColor) {
+        remember<AnnotatedString>(content, emptyMessage, colorScheme, backgroundColor, noteAccentColor) {
             com.bernaferrari.wordkeep.ui.components.renderCleanMarkdown(
                 if (content.isEmpty()) emptyMessage else content,
                 colorScheme,
@@ -81,7 +84,7 @@ internal fun PreviewTab(
                 .padding(MarkorTheme.spacing.medium)
                 .background(backgroundColor, MaterialTheme.shapes.large)
                 .pointerInput(Unit) {
-                    detectTapGestures(onTap = { onTapToEdit() })
+                    detectTapGestures(onTap = { currentOnTapToEdit() })
                 }
                 .padding(24.dp)
                 .verticalScroll(rememberScrollState())
@@ -185,18 +188,52 @@ internal fun buildPreviewBlocks(content: String, filePath: String): List<Preview
     if (content.isEmpty()) return emptyList()
 
     val blocks = mutableListOf<PreviewBlock>()
+    val textLines = mutableListOf<String>()
+    var insideFence = false
+    var fenceChar = '`'
+    var fenceLength = 0
+
+    fun flushText() {
+        if (textLines.isNotEmpty()) {
+            blocks.add(PreviewBlock.Text(textLines.joinToString("\n")))
+            textLines.clear()
+        }
+    }
+
     content.lineSequence().forEach { line ->
+        val marker = com.bernaferrari.wordkeep.ui.components.markdownFenceMarker(line)
+        val wasInsideFence = insideFence
+        val openingMarker = if (!insideFence) marker?.takeIf { it.canOpen } else null
+
+        if (openingMarker != null) {
+            insideFence = true
+            fenceChar = openingMarker.char
+            fenceLength = openingMarker.length
+        } else if (
+            insideFence && marker != null && marker.canClose &&
+            marker.char == fenceChar && marker.length >= fenceLength
+        ) {
+            insideFence = false
+        }
+
+        if (wasInsideFence || openingMarker != null) {
+            textLines.add(line)
+            return@forEach
+        }
+
         if (markdownHorizontalRuleRegex.matches(line)) {
+            flushText()
             blocks.add(PreviewBlock.HorizontalRule)
             return@forEach
         }
 
         val matches = markdownImageRegex.findAll(line).toList()
         if (matches.isEmpty()) {
-            blocks.add(PreviewBlock.Text(line))
+            textLines.add(line)
             return@forEach
         }
 
+        flushText()
         var cursor = 0
         matches.forEach { match ->
             val before = line.substring(cursor, match.range.first)
@@ -218,6 +255,7 @@ internal fun buildPreviewBlocks(content: String, filePath: String): List<Preview
             blocks.add(PreviewBlock.Text(after))
         }
     }
+    flushText()
     return blocks
 }
 

@@ -94,16 +94,20 @@ internal class FileBrowserOperations(
             else -> null
         }
 
+        val notebook = bestEffort { settingsRepository.getNotebookDirectory.first() }
+            ?.ifBlank { defaultNotebookPath }
+            ?: defaultNotebookPath
+
         val quickNotePath = bestEffort { settingsRepository.getQuickNoteFilePath.first() }
         if (quickNotePath != null) {
-            movedPath(quickNotePath.ifEmpty { "$defaultNotebookPath/quicknote.md" })?.let { moved ->
+            movedPath(quickNotePath.ifEmpty { "$notebook/quicknote.md" })?.let { moved ->
                 bestEffort { settingsRepository.setQuickNoteFilePath(moved) }
             }
         }
 
         val todoPath = bestEffort { settingsRepository.getTodoFilePath.first() }
         if (todoPath != null) {
-            movedPath(todoPath.ifEmpty { "$defaultNotebookPath/todo.txt" })?.let { moved ->
+            movedPath(todoPath.ifEmpty { "$notebook/todo.txt" })?.let { moved ->
                 bestEffort { settingsRepository.setTodoFilePath(moved) }
             }
         }

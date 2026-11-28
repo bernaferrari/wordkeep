@@ -88,7 +88,7 @@ fun RenameDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
-    var newName by remember { mutableStateOf(currentName) }
+    var newName by remember(currentName) { mutableStateOf(currentName) }
 
     PremiumInputDialog(
         title = stringResource(Res.string.rename),
@@ -317,7 +317,7 @@ fun CreateFileDialog(
     onConfirm: (String) -> Unit,
     suggestedName: String = "new_note.md"
 ) {
-    var fileName by remember { mutableStateOf(suggestedName) }
+    var fileName by remember(suggestedName) { mutableStateOf(suggestedName) }
 
     PremiumInputDialog(
         title = stringResource(Res.string.new_note),

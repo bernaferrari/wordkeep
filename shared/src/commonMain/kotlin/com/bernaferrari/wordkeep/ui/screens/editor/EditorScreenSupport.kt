@@ -81,7 +81,13 @@ internal suspend fun commitTitleRenameIfNeeded(
     if (renamedPath == null) {
         return TitleRenameResult(document = document, updatedTitleInput = trimmedTitle)
     }
-    val updatedTitle = renamedPath.name.substringBeforeLast(".")
+    val updatedName = renamedPath.name
+    val updatedDotIndex = updatedName.lastIndexOf('.')
+    val updatedTitle = if (updatedDotIndex > 0 && updatedDotIndex < updatedName.length - 1) {
+        updatedName.substring(0, updatedDotIndex)
+    } else {
+        updatedName
+    }
 
     return TitleRenameResult(
         document = document.copy(path = renamedPath, title = updatedTitle),
@@ -91,16 +97,36 @@ internal suspend fun commitTitleRenameIfNeeded(
 }
 
 internal fun buildTargetName(title: String, currentFileName: String): String {
+    val fallbackBase = safeBaseName(currentFileName).ifBlank { "Untitled" }
     val sanitizedTitle = title
-        .replace("/", " ")
-        .replace("\\", " ")
+        .replace('/', ' ')
+        .replace('\\', ' ')
+        .replace(Regex("[\\u0000-\\u001F]"), " ")
         .trim()
-        .ifBlank { currentFileName.substringBeforeLast(".") }
+        .let { if (it.isBlank() || it == "." || it == "..") fallbackBase else it }
 
-    val currentExt = currentFileName.substringAfterLast(".", "")
+    val currentExt = safeExtension(currentFileName)
     if (currentExt.isBlank()) return sanitizedTitle
     if (sanitizedTitle.endsWith(".$currentExt", ignoreCase = true)) return sanitizedTitle
     return "$sanitizedTitle.$currentExt"
+}
+
+private fun safeBaseName(fileName: String): String {
+    val dotIndex = fileName.lastIndexOf('.')
+    return if (dotIndex > 0 && dotIndex < fileName.length - 1) {
+        fileName.substring(0, dotIndex)
+    } else {
+        fileName
+    }
+}
+
+private fun safeExtension(fileName: String): String {
+    val dotIndex = fileName.lastIndexOf('.')
+    return if (dotIndex > 0 && dotIndex < fileName.length - 1) {
+        fileName.substring(dotIndex + 1)
+    } else {
+        ""
+    }
 }
 
 internal data class LineNumberMeta(
@@ -186,28 +212,32 @@ internal fun buildLogicalLineStarts(text: String): IntArray {
 }
 // Helper functions for text manipulation
 internal fun wrapSelection(value: TextFieldValue, prefix: String, suffix: String): TextFieldValue {
-    val before = value.text.substring(0, value.selection.min)
-    val selected = value.text.substring(value.selection.min, value.selection.max)
-    val after = value.text.substring(value.selection.max)
+    val start = value.selection.min.coerceIn(0, value.text.length)
+    val end = value.selection.max.coerceIn(0, value.text.length)
+    val before = value.text.substring(0, start)
+    val selected = value.text.substring(start, end)
+    val after = value.text.substring(end)
 
     val newText = before + prefix + selected + suffix + after
-    val newCursor = value.selection.min + prefix.length + selected.length
+    val newCursor = start + prefix.length + selected.length
 
     return value.copy(text = newText, selection = androidx.compose.ui.text.TextRange(newCursor))
 }
 
 internal fun insertAtCursor(value: TextFieldValue, prefix: String, suffix: String): TextFieldValue {
-    val before = value.text.substring(0, value.selection.min)
-    val after = value.text.substring(value.selection.max)
+    val start = value.selection.min.coerceIn(0, value.text.length)
+    val end = value.selection.max.coerceIn(0, value.text.length)
+    val before = value.text.substring(0, start)
+    val after = value.text.substring(end)
     val newText = before + prefix + suffix + after
-    val newCursor = value.selection.min + prefix.length
+    val newCursor = start + prefix.length
     return value.copy(text = newText, selection = androidx.compose.ui.text.TextRange(newCursor))
 }
 
 internal fun insertAtStartOfLine(value: TextFieldValue, textToInsert: String): TextFieldValue {
     val text = value.text
-    var lineStart = value.selection.min
-    if (lineStart > text.length) lineStart = text.length
+    val selectionStart = value.selection.min.coerceIn(0, text.length)
+    var lineStart = selectionStart
     while (lineStart > 0 && text[lineStart - 1] != '\n') {
         lineStart--
     }
@@ -216,6 +246,6 @@ internal fun insertAtStartOfLine(value: TextFieldValue, textToInsert: String): T
     val after = text.substring(lineStart)
 
     val newText = before + textToInsert + after
-    val newCursor = value.selection.min + textToInsert.length
+    val newCursor = selectionStart + textToInsert.length
     return value.copy(text = newText, selection = androidx.compose.ui.text.TextRange(newCursor))
 }

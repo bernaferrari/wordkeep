@@ -43,6 +43,7 @@ class QuickNoteWidget : GlanceAppWidget() {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
             action = MainActivity.ACTION_OPEN_WIDGET
+            data = android.net.Uri.parse("wordkeep://widget/quick_note")
             putExtra(MainActivity.EXTRA_WIDGET_NOTE, "quick_note")
         }
 

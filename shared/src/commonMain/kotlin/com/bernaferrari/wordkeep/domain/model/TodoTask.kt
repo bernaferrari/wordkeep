@@ -23,8 +23,7 @@ data class TodoTask(
 
     companion object {
         private val TODO_TXT_PATTERN = Regex(
-            """^(x\s+)?(\([A-Z]\)\s+)?(\d{4}-\d{2}-\d{2}\s+)?(.*)$""",
-            RegexOption.IGNORE_CASE
+            """^(x\s+)?(\([A-Z]\)\s+)?(\d{4}-\d{2}-\d{2}\s+)?(.*)$"""
         )
 
         private val DATE_PATTERN = Regex("""\d{4}-\d{2}-\d{2}""")
@@ -50,27 +49,34 @@ data class TodoTask(
                 description = trimmed
             }
 
-            val contexts = Regex("""@\w+""").findAll(description)
-                .map { it.value.drop(1) }
-                .toList()
-
-            val projects = Regex("""\+\w+""").findAll(description)
-                .map { it.value.drop(1) }
-                .toList()
-
+            var parsedDescription = description
             val creationDate: String?
             val completionDate: String?
 
             if (isCompleted) {
                 completionDate = dateString
-                creationDate = null // Simplified for now to match the regex provided
+                val secondDate = Regex("""^(\d{4}-\d{2}-\d{2})\s+(.+)$""").find(parsedDescription)
+                if (secondDate != null) {
+                    creationDate = secondDate.groupValues[1]
+                    parsedDescription = secondDate.groupValues[2].trim()
+                } else {
+                    creationDate = null
+                }
             } else {
                 creationDate = dateString
                 completionDate = null
             }
 
+            val contexts = Regex("""(?:^|\s)@(\w+)""").findAll(parsedDescription)
+                .map { it.groupValues[1] }
+                .toList()
+
+            val projects = Regex("""(?:^|\s)\+(\w+)""").findAll(parsedDescription)
+                .map { it.groupValues[1] }
+                .toList()
+
             val dueDateMatch =
-                Regex("""due:\d{4}-\d{2}-\d{2}""", RegexOption.IGNORE_CASE).find(description)
+                Regex("""due:\d{4}-\d{2}-\d{2}""", RegexOption.IGNORE_CASE).find(parsedDescription)
             val dueDate = dueDateMatch?.value?.substringAfter(":")
 
             return TodoTask(
@@ -81,7 +87,7 @@ data class TodoTask(
                 dueDate = dueDate,
                 contexts = contexts,
                 projects = projects,
-                description = description,
+                description = parsedDescription,
                 isCompleted = isCompleted
             )
         }

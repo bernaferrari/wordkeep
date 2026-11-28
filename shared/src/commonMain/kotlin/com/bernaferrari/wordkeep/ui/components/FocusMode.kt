@@ -29,7 +29,7 @@ fun calculateParagraphAlpha(
  * Determines the current paragraph index based on cursor position.
  */
 fun getCurrentParagraphIndex(text: String, cursorPosition: Int): Int {
-    if (text.isEmpty() || cursorPosition == 0) return 0
+    if (text.isEmpty() || cursorPosition <= 0) return 0
 
     val beforeCursor = text.substring(0, minOf(cursorPosition, text.length))
     return beforeCursor.count { it == '\n' }

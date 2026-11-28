@@ -12,8 +12,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
@@ -40,6 +43,7 @@ fun AppContent(
     systemInternalFilesDir: String,
     onExit: () -> Unit,
     initialFilePath: String? = null,
+    initialFileRequestNonce: Long = 0L,
     introViewModel: com.bernaferrari.wordkeep.ui.viewmodel.IntroViewModel = org.koin.compose.viewmodel.koinViewModel()
 ) {
     val isFirstRun by produceState<Boolean?>(initialValue = null, introViewModel) {
@@ -71,13 +75,36 @@ fun AppContent(
                 }
 
                 false -> {
-                    val backstack = rememberSaveable(initialFilePath, saver = Saver(
+                    val incomingRequestKey = initialFilePath?.let { "$initialFileRequestNonce:$it" }
+                    val backstack = rememberSaveable(saver = Saver(
                         save = { Json.encodeToString(it.toList()) },
-                        restore = { mutableStateListOf(*Json.decodeFromString<List<Screen>>(it).toTypedArray()) },
+                        restore = {
+                            val restored = runCatching {
+                                Json.decodeFromString<List<Screen>>(it)
+                            }.getOrNull().orEmpty().ifEmpty { listOf(Screen.Notebook) }
+                            mutableStateListOf(*restored.toTypedArray())
+                        },
                     )) {
-                        mutableStateListOf<Screen>(
-                            initialFilePath?.let { Screen.Editor(it) } ?: Screen.Notebook
-                        )
+                        if (initialFilePath != null) {
+                            mutableStateListOf<Screen>(Screen.Notebook, Screen.Editor(initialFilePath))
+                        } else {
+                            mutableStateListOf<Screen>(Screen.Notebook)
+                        }
+                    }
+                    var handledRequestKey by rememberSaveable {
+                        mutableStateOf(incomingRequestKey)
+                    }
+                    LaunchedEffect(incomingRequestKey) {
+                        if (incomingRequestKey != null && initialFilePath != null && incomingRequestKey != handledRequestKey) {
+                            handledRequestKey = incomingRequestKey
+                            if (backstack.isEmpty()) {
+                                backstack.add(Screen.Notebook)
+                            }
+                            val target = Screen.Editor(initialFilePath)
+                            if (backstack.lastOrNull() != target) {
+                                backstack.add(target)
+                            }
+                        }
                     }
                     val navigator = remember(backstack) {
                         MarkorNavigator(backstack, onExitWhenEmpty = onExit)

@@ -22,6 +22,8 @@ internal data class EditorKeyboardShortcutHandlers(
     val onSave: () -> Unit,
     val undoRedo: EditorUndoRedoState,
     val scope: CoroutineScope,
+    val canEditContent: Boolean = true,
+    val hasConflict: Boolean = false,
 )
 
 internal fun Modifier.editorKeyboardShortcuts(handlers: EditorKeyboardShortcutHandlers): Modifier =
@@ -39,10 +41,12 @@ internal fun Modifier.editorKeyboardShortcuts(handlers: EditorKeyboardShortcutHa
         if (event.type == KeyEventType.KeyDown && (event.isCtrlPressed || event.isMetaPressed)) {
             return@onPreviewKeyEvent when (event.key) {
                 Key.S -> {
+                    if (handlers.hasConflict) return@onPreviewKeyEvent false
                     handlers.scope.launch { handlers.onSave() }
                     true
                 }
                 Key.Z -> {
+                    if (!handlers.canEditContent) return@onPreviewKeyEvent false
                     val updated = if (event.isShiftPressed) {
                         handlers.undoRedo.redo(handlers.content)
                     } else {
@@ -54,32 +58,38 @@ internal fun Modifier.editorKeyboardShortcuts(handlers: EditorKeyboardShortcutHa
                     true
                 }
                 Key.Y -> {
+                    if (!handlers.canEditContent) return@onPreviewKeyEvent false
                     handlers.undoRedo.redo(handlers.content)?.let { updated ->
                         handlers.onContentChange(updated)
                     }
                     true
                 }
                 Key.B -> {
+                    if (!handlers.canEditContent) return@onPreviewKeyEvent false
                     handlers.undoRedo.pushImmediate(handlers.content)
                     handlers.onContentChange(wrapSelection(handlers.content, "**", "**"))
                     true
                 }
                 Key.I -> {
+                    if (!handlers.canEditContent) return@onPreviewKeyEvent false
                     handlers.undoRedo.pushImmediate(handlers.content)
                     handlers.onContentChange(wrapSelection(handlers.content, "_", "_"))
                     true
                 }
                 Key.U -> {
+                    if (!handlers.canEditContent) return@onPreviewKeyEvent false
                     handlers.undoRedo.pushImmediate(handlers.content)
                     handlers.onContentChange(wrapSelection(handlers.content, "`", "`"))
                     true
                 }
                 Key.K -> {
+                    if (!handlers.canEditContent) return@onPreviewKeyEvent false
                     handlers.undoRedo.pushImmediate(handlers.content)
                     handlers.onContentChange(wrapSelection(handlers.content, "[", "](url)"))
                     true
                 }
                 Key.F, Key.H -> {
+                    if (handlers.hasConflict) return@onPreviewKeyEvent false
                     handlers.onShowSearch()
                     true
                 }
@@ -89,6 +99,7 @@ internal fun Modifier.editorKeyboardShortcuts(handlers: EditorKeyboardShortcutHa
         }
 
         if (event.key == Key.Tab && event.type == KeyEventType.KeyDown) {
+            if (!handlers.canEditContent) return@onPreviewKeyEvent false
             handlers.undoRedo.pushImmediate(handlers.content)
             handlers.onContentChange(
                 insertAtCursor(handlers.content, "\t", ""),

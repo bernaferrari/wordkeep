@@ -34,4 +34,30 @@ class TodoTaskTest {
         assertTrue(task.contexts.contains("boss"))
         assertTrue(task.projects.contains("projectX"))
     }
+    @Test
+    fun uppercaseXDoesNotMarkTaskCompleted() {
+        val task = TodoTask.parse("X ray appointment")
+
+        assertFalse(task.isCompleted)
+        assertEquals("X ray appointment", task.description)
+    }
+
+    @Test
+    fun completedTaskWithTwoDatesParsesCompletionAndCreationDates() {
+        val task = TodoTask.parse("x 2026-01-05 2026-01-01 Walk the dog")
+
+        assertTrue(task.isCompleted)
+        assertEquals("2026-01-05", task.completionDate)
+        assertEquals("2026-01-01", task.creationDate)
+        assertEquals("Walk the dog", task.description)
+    }
+
+    @Test
+    fun contextsAndProjectsRequireWhitespaceBoundary() {
+        val task = TodoTask.parse("Email alice@example.com about c++ and @work +proj")
+
+        assertEquals(listOf("work"), task.contexts)
+        assertEquals(listOf("proj"), task.projects)
+    }
+
 }

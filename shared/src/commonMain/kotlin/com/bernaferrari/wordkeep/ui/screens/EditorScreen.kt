@@ -92,21 +92,21 @@ fun EditorScreen(
     val scope = rememberCoroutineScope()
     val undoRedo = viewModel.undoRedo
 
-    var isPreviewMode by remember { mutableStateOf(false) }
+    var isPreviewMode by remember(filePath) { mutableStateOf(false) }
     val document = viewModel.document
     val activeFilePath = document?.path?.toString() ?: filePath
     val content = viewModel.content
-    val titleInput = if (document == null) filePath.toPath().name.substringBeforeLast(".")
+    val titleInput = if (document == null) com.bernaferrari.wordkeep.data.local.db.titleFromPath(filePath)
     else viewModel.titleInput
-    var initialAutoFocusConsumed by remember { mutableStateOf(false) }
+    var initialAutoFocusConsumed by remember(filePath) { mutableStateOf(false) }
     var editorFocusNonce by remember { mutableIntStateOf(0) }
-    var isFocusMode by remember { mutableStateOf(false) }
+    var isFocusMode by remember(filePath) { mutableStateOf(false) }
 
-    var showSearchDialog by remember { mutableStateOf(false) }
-    var showExportDialog by remember { mutableStateOf(false) }
-    var showOutlinePanel by remember { mutableStateOf(false) }
-    var showDocumentInfoDialog by remember { mutableStateOf(false) }
-    var showColorSheet by remember { mutableStateOf(false) }
+    var showSearchDialog by remember(filePath) { mutableStateOf(false) }
+    var showExportDialog by remember(filePath) { mutableStateOf(false) }
+    var showOutlinePanel by remember(filePath) { mutableStateOf(false) }
+    var showDocumentInfoDialog by remember(filePath) { mutableStateOf(false) }
+    var showColorSheet by remember(filePath) { mutableStateOf(false) }
 
     val noteColor = viewModel.noteColor
     val isArchived = viewModel.isArchived
@@ -172,6 +172,10 @@ fun EditorScreen(
                         onSave = { scope.launch { viewModel.save(commitTitle = true, notifySuccess = true) } },
                         undoRedo = undoRedo,
                         scope = scope,
+                        canEditContent = !isPreviewMode && !showSearchDialog && !showExportDialog &&
+                            !showOutlinePanel && !showDocumentInfoDialog && !showColorSheet &&
+                            viewModel.conflictState == null,
+                        hasConflict = viewModel.conflictState != null,
                     ),
                 ),
             ),
@@ -191,8 +195,8 @@ fun EditorScreen(
             EditorTopBar(
                 scrollBehavior = scrollBehavior,
                 isPreviewMode = isPreviewMode,
-                canUndo = undoRedo.undoStack.isNotEmpty(),
-                canRedo = undoRedo.redoStack.isNotEmpty(),
+                canUndo = !isPreviewMode && viewModel.conflictState == null && undoRedo.undoStack.isNotEmpty(),
+                canRedo = !isPreviewMode && viewModel.conflictState == null && undoRedo.redoStack.isNotEmpty(),
                 hasOutline = outlineItems.isNotEmpty(),
                 isFocusMode = isFocusMode,
                 isArchived = isArchived,
@@ -236,14 +240,14 @@ fun EditorScreen(
             )
         },
         bottomBar = {
-            if (!isPreviewMode && document != null) {
+            if (!isPreviewMode && document != null && viewModel.conflictState == null) {
                 FormatToolbar { action ->
                     val updated = when (action) {
                         EditorAction.BOLD -> wrapSelection(content, "**", "**")
                         EditorAction.ITALIC -> wrapSelection(content, "_", "_")
                         EditorAction.STRIKETHROUGH -> wrapSelection(content, "~~", "~~")
                         EditorAction.CODE -> wrapSelection(content, "`", "`")
-                        EditorAction.LINK -> insertAtCursor(content, "[", "](url)")
+                        EditorAction.LINK -> wrapSelection(content, "[", "](url)")
                         EditorAction.IMAGE -> {
                             launchImagePicker()
                             null

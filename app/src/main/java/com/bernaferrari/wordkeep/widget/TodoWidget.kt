@@ -53,6 +53,7 @@ class TodoWidget : GlanceAppWidget() {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
             action = MainActivity.ACTION_OPEN_WIDGET
+            data = android.net.Uri.parse("wordkeep://widget/todo")
             putExtra(MainActivity.EXTRA_WIDGET_NOTE, "todo")
         }
 
@@ -60,7 +61,10 @@ class TodoWidget : GlanceAppWidget() {
         val settings = koin.get<ISettingsRepository>()
         val documents = koin.get<IDocumentRepository>()
         val defaultPath = koin.get<String>(named("default_notebook_path")).toPath()
-        val path = settings.getTodoFilePath.first().ifEmpty { (defaultPath / "todo.txt").toString() }
+        val notebook = settings.getNotebookDirectory.first()
+            .ifBlank { defaultPath.toString() }
+            .toPath()
+        val path = settings.getTodoFilePath.first().ifEmpty { (notebook / "todo.txt").toString() }
         val lines = documents.readContent(path.toPath()).orEmpty().lineSequence()
             .map(String::trim).filter(String::isNotEmpty).toList()
         val checklistPattern = Regex("""^[-*+]\s+\[([ xX])]\s+(.+)$""")

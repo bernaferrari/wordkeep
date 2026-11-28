@@ -357,14 +357,15 @@ internal fun handleSmartEnter(
     val text = value.text
     val selection = value.selection
     if (!selection.collapsed) return false
+    val cursor = selection.start.coerceIn(0, text.length)
 
     // Find the bounds of the current line
-    var lineStart = selection.start
+    var lineStart = cursor
     while (lineStart > 0 && text[lineStart - 1] != '\n') {
         lineStart--
     }
-    val currentLine = text.substring(lineStart, selection.start)
-    val atLineEnd = selection.start == text.length || text[selection.start] == '\n'
+    val currentLine = text.substring(lineStart, cursor)
+    val atLineEnd = cursor == text.length || text[cursor] == '\n'
 
     // Regex patterns for lists
     val taskRegex = """^(\s*)([-*+])\s*\[([ xX]?)\]\s*(.*)$""".toRegex()
@@ -382,16 +383,16 @@ internal fun handleSmartEnter(
             val content = taskMatch.groupValues[4]
             if (content.isEmpty() && atLineEnd) {
                 // Exit list: Clear the marker and insert newline
-                val newText = text.replaceRange(lineStart, selection.start, "\n")
+                val newText = text.replaceRange(lineStart, cursor, "\n")
                 onValueChange(value.copy(text = newText, selection = TextRange(lineStart + 1)))
             } else {
                 // Continue list
                 val insert = "\n$whitespace$marker [ ] "
-                val newText = text.replaceRange(selection.start, selection.start, insert)
+                val newText = text.replaceRange(cursor, cursor, insert)
                 onValueChange(
                     value.copy(
                         text = newText,
-                        selection = TextRange(selection.start + insert.length)
+                        selection = TextRange(cursor + insert.length)
                     )
                 )
             }
@@ -403,15 +404,15 @@ internal fun handleSmartEnter(
             val marker = bulletMatch.groupValues[2]
             val content = bulletMatch.groupValues[3]
             if (content.isEmpty() && atLineEnd) {
-                val newText = text.replaceRange(lineStart, selection.start, "\n")
+                val newText = text.replaceRange(lineStart, cursor, "\n")
                 onValueChange(value.copy(text = newText, selection = TextRange(lineStart + 1)))
             } else {
                 val insert = "\n$whitespace$marker "
-                val newText = text.replaceRange(selection.start, selection.start, insert)
+                val newText = text.replaceRange(cursor, cursor, insert)
                 onValueChange(
                     value.copy(
                         text = newText,
-                        selection = TextRange(selection.start + insert.length)
+                        selection = TextRange(cursor + insert.length)
                     )
                 )
             }
@@ -423,15 +424,15 @@ internal fun handleSmartEnter(
             val number = numberedMatch.groupValues[2].toIntOrNull() ?: return false
             val content = numberedMatch.groupValues[3]
             if (content.isEmpty() && atLineEnd) {
-                val newText = text.replaceRange(lineStart, selection.start, "\n")
+                val newText = text.replaceRange(lineStart, cursor, "\n")
                 onValueChange(value.copy(text = newText, selection = TextRange(lineStart + 1)))
             } else {
                 val insert = "\n$whitespace${number.toLong() + 1}. "
-                val newText = text.replaceRange(selection.start, selection.start, insert)
+                val newText = text.replaceRange(cursor, cursor, insert)
                 onValueChange(
                     value.copy(
                         text = newText,
-                        selection = TextRange(selection.start + insert.length)
+                        selection = TextRange(cursor + insert.length)
                     )
                 )
             }

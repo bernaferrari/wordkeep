@@ -10,7 +10,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.bernaferrari.wordkeep.domain.repository.IDocumentRepository
 import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 import java.io.File
 
@@ -21,23 +23,27 @@ internal class IncomingDocumentImporter(
     private val documentRepository: IDocumentRepository,
     private val defaultNotebookPath: String,
 ) {
-    suspend fun import(intent: Intent): String? {
-        if (intent.action !in SUPPORTED_ACTIONS) return null
+    suspend fun import(intent: Intent): String? = withContext(Dispatchers.IO) {
+        if (intent.action !in SUPPORTED_ACTIONS) return@withContext null
 
         val streamUri = intent.getParcelableExtraCompat(Intent.EXTRA_STREAM)
-            ?: intent.clipData?.getItemAt(0)?.uri
+            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             ?: intent.data
 
         if (streamUri != null) {
             val name = displayName(streamUri, intent)
-            val mimeType = contentResolver.getType(streamUri) ?: intent.type
+            val mimeType = try {
+                contentResolver.getType(streamUri)
+            } catch (_: Exception) {
+                null
+            } ?: intent.type
             if (mimeType?.startsWith("text/") != true &&
                 !(mimeType in setOf(null, "application/octet-stream", "*/*") && isNoteFileName(name))
-            ) return null
+            ) return@withContext null
 
-            val content = readText(streamUri) ?: return null
-            streamUri.directFilePath(intent.action)?.let { return it }
-            return createImportedDocument(
+            val content = readText(streamUri) ?: return@withContext null
+            streamUri.directFilePath(intent.action)?.let { return@withContext it }
+            return@withContext createImportedDocument(
                 fileName = ensureTextExtension(name),
                 content = content,
             )
@@ -47,9 +53,9 @@ internal class IncomingDocumentImporter(
             ?.toString()
             ?.takeIf { it.isNotEmpty() && it.length <= MAX_IMPORT_BYTES }
             ?.takeIf { it.toByteArray(Charsets.UTF_8).size <= MAX_IMPORT_BYTES }
-            ?: return null
+            ?: return@withContext null
 
-        return createImportedDocument(
+        return@withContext createImportedDocument(
             fileName = ensureTextExtension(intent.getStringExtra(Intent.EXTRA_TITLE)),
             content = sharedText,
         )
@@ -85,14 +91,19 @@ internal class IncomingDocumentImporter(
     }
 
     private fun displayName(uri: Uri, intent: Intent): String {
-        val queriedName = contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
+        val queriedName = try {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (col >= 0 && cursor.moveToFirst()) cursor.getString(col) else null
+            }
+        } catch (_: Exception) {
+            null
         }
 
         return queriedName
@@ -125,10 +136,10 @@ internal class IncomingDocumentImporter(
     }
 
     private fun ensureTextExtension(fileName: String?): String {
-        val name = fileName?.trim().orEmpty()
-        return if (name.isBlank()) DEFAULT_FILE_NAME
-        else if (name.contains('.')) name
-        else "$name.txt"
+        val sanitized = sanitizeFileName(fileName.orEmpty())
+        val dotIndex = sanitized.lastIndexOf('.')
+        return if (dotIndex > 0 && dotIndex < sanitized.lastIndex) sanitized
+        else "$sanitized.txt"
     }
 
     @Suppress("DEPRECATION")

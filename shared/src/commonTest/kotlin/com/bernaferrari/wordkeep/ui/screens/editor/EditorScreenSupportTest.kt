@@ -79,4 +79,50 @@ class EditorScreenSupportTest {
         assertEquals(original, history.undo(second))
         assertEquals(second, history.redo(original))
     }
+    @Test
+    fun buildTargetName_handlesDotfilesInvalidNamesAndControlCharacters() {
+        assertEquals("config", buildTargetName("config", ".env"))
+        assertEquals("note.md", buildTargetName("..", "note.md"))
+        assertEquals(".env", buildTargetName("..", ".env"))
+        assertEquals("bad name.md", buildTargetName("bad\u0001name", "note.md"))
+    }
+
+    @Test
+    fun wrapSelection_clampsOutOfBoundsSelection() {
+        val value = TextFieldValue("abc", TextRange(2, 99))
+
+        val wrapped = wrapSelection(value, "**", "**")
+
+        assertEquals("ab**c**", wrapped.text)
+        assertEquals(TextRange(5), wrapped.selection)
+    }
+
+    @Test
+    fun insertAtCursor_clampsOutOfBoundsSelection() {
+        val value = TextFieldValue("abc", TextRange(99, 99))
+
+        val updated = insertAtCursor(value, "[", "](url)")
+
+        assertEquals("abc[](url)", updated.text)
+        assertEquals(TextRange(4), updated.selection)
+    }
+
+    @Test
+    fun insertAtStartOfLine_clampsOutOfBoundsSelection() {
+        val value = TextFieldValue("abc", TextRange(99, 99))
+
+        val updated = insertAtStartOfLine(value, "# ")
+
+        assertEquals("# abc", updated.text)
+        assertEquals(TextRange(5), updated.selection)
+    }
+
+    @Test
+    fun handleSmartEnter_clampsOutOfBoundsSelection() {
+        var result: TextFieldValue? = null
+        val value = TextFieldValue("- item", TextRange(99, 99))
+        val handled = handleSmartEnter(value) { result = it }
+        assertTrue(handled)
+        assertEquals("- item\n- ", result?.text)
+    }
 }

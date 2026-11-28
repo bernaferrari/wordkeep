@@ -6,19 +6,24 @@ fun resolveImageUrl(
     imageUrl: String,
     markdownFilePath: Path
 ): String? {
+    val trimmedUrl = imageUrl.trim()
+    if (trimmedUrl.isBlank()) return null
+
     // Already absolute path or URL
-    if (imageUrl.startsWith("http://") ||
-        imageUrl.startsWith("https://") ||
-        imageUrl.startsWith("/")
+    if (trimmedUrl.startsWith("http://") ||
+        trimmedUrl.startsWith("https://") ||
+        trimmedUrl.startsWith("file://") ||
+        trimmedUrl.startsWith("content://") ||
+        trimmedUrl.startsWith("/")
     ) {
-        return imageUrl
+        return trimmedUrl
     }
 
     // Resolve relative to markdown file's directory
     val parentDir = markdownFilePath.parent ?: return null
 
     return try {
-        val resolved = parentDir.resolve(imageUrl)
+        val resolved = parentDir.resolve(trimmedUrl)
         resolved.toString()
     } catch (_: Exception) {
         null

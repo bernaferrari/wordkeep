@@ -90,6 +90,7 @@ fun AssetManagerSheet(
     var loadError by remember { mutableStateOf<String?>(null) }
     var selectedAssets by remember { mutableStateOf<Set<Path>>(emptySet()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var isDeleting by remember { mutableStateOf(false) }
     val allOrphanedAssetsSelected = orphanedAssets.isNotEmpty() &&
         selectedAssets == orphanedAssets.mapTo(hashSetOf()) { it.path }
 
@@ -100,6 +101,8 @@ fun AssetManagerSheet(
         try {
             allAssets = assetManager.listAssets(filePath)
             orphanedAssets = assetManager.findOrphanedAssets(filePath, content)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             loadError = "$failedToLoadImages: ${e.message.orEmpty()}"
         }
@@ -136,22 +139,31 @@ fun AssetManagerSheet(
             confirmButton = {
                 Button(
                     onClick = {
+                        if (isDeleting) return@Button
                         scope.launch {
-                            var deleted = 0
-                            selectedAssets.forEach { path ->
-                                if (assetManager.deleteAsset(path)) {
-                                    deleted++
+                            isDeleting = true
+                            try {
+                                var deleted = 0
+                                selectedAssets.forEach { path ->
+                                    if (assetManager.deleteAsset(path)) {
+                                        deleted++
+                                    }
                                 }
-                            }
-                            // Refresh lists
-                            allAssets = assetManager.listAssets(filePath)
-                            orphanedAssets = assetManager.findOrphanedAssets(filePath, content)
-                            selectedAssets = emptySet()
-                            showDeleteConfirm = false
-                            onAssetsDeleted()
+                                // Refresh lists
+                                allAssets = assetManager.listAssets(filePath)
+                                orphanedAssets = assetManager.findOrphanedAssets(filePath, content)
+                                selectedAssets = emptySet()
+                                showDeleteConfirm = false
+                                onAssetsDeleted()
 
-                            // Clean up empty folder
-                            assetManager.cleanupEmptyAssetsFolder(filePath)
+                                // Clean up empty folder
+                                assetManager.cleanupEmptyAssetsFolder(filePath)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                            } finally {
+                                isDeleting = false
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)

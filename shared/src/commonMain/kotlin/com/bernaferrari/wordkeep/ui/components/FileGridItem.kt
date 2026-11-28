@@ -246,7 +246,7 @@ fun FileGridItem(
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(
-                                text = file.name.substringBeforeLast("."),
+                                text = com.bernaferrari.wordkeep.data.local.db.titleFromPath(file.path.toString()),
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -267,7 +267,7 @@ fun FileGridItem(
 
                     val cardPreview = remember(file.preview, file.name) {
                         file.preview
-                            ?.let { stripRedundantTitle(it, file.name.substringBeforeLast(".")) }
+                            ?.let { stripRedundantTitle(it, com.bernaferrari.wordkeep.data.local.db.titleFromPath(file.path.toString())) }
                             ?.takeIf { it.isNotBlank() }
                     }
                     if (cardPreview != null) {

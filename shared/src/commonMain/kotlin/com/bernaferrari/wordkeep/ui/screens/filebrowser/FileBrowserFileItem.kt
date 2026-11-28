@@ -286,8 +286,9 @@ internal fun FileItem(
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                         )
                     } else {
-                        val baseName = file.name.substringBeforeLast(".")
-                        val ext = if (file.name.contains(".")) ".${file.extension}" else ""
+                        val dot = file.name.lastIndexOf('.')
+                        val baseName = if (dot > 0) file.name.substring(0, dot) else file.name
+                        val ext = if (dot > 0 && dot < file.name.lastIndex) ".${file.extension}" else ""
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             SharedElementContainer(
                                 key = SharedTransitionKeys.fileTitle(file.path.toString()),

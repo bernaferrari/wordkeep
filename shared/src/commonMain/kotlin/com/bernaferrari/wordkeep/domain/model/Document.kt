@@ -1,5 +1,6 @@
 package com.bernaferrari.wordkeep.domain.model
 
+import com.bernaferrari.wordkeep.data.local.db.titleFromPath
 import okio.Path
 
 data class Document(
@@ -11,25 +12,32 @@ data class Document(
     val isFavorite: Boolean = false
 ) {
     val name: String get() = path.name
-    val extension: String get() = name.substringAfterLast(".", "").lowercase()
+    val extension: String
+        get() {
+            val dot = name.lastIndexOf('.')
+            return if (dot > 0 && dot < name.lastIndex) name.substring(dot + 1).lowercase() else ""
+        }
     val absolutePath: String get() = path.toString()
 
     companion object {
         fun createNew(path: Path, format: DocumentFormat = DocumentFormat.PLAINTEXT): Document {
             return Document(
                 path = path,
-                title = path.name.substringBeforeLast("."),
+                title = titleFromPath(path.toString()),
                 format = format,
                 lastModified = 0L // Will be set on save
             )
         }
 
         fun fromPath(path: Path): Document {
+            val name = path.name
+            val dot = name.lastIndexOf('.')
+            val extension = if (dot > 0 && dot < name.lastIndex) name.substring(dot + 1) else ""
             return Document(
                 path = path,
-                title = path.name.substringBeforeLast("."),
-                format = if (path.name.equals("todo.txt", ignoreCase = true)) DocumentFormat.TODOTXT
-                else DocumentFormat.fromExtension(path.name.substringAfterLast(".", "")),
+                title = titleFromPath(path.toString()),
+                format = if (name.equals("todo.txt", ignoreCase = true)) DocumentFormat.TODOTXT
+                else DocumentFormat.fromExtension(extension),
                 lastModified = 0L // Needs to be loaded from filesystem
             )
         }

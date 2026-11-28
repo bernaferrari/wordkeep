@@ -368,18 +368,15 @@ fun applySlashCommand(
     slashStartIndex: Int // Index where "/" was typed
 ): TextFieldValue {
     val text = value.text
-    val currentPosition = value.selection.start
+    if (slashStartIndex < 0 || slashStartIndex > text.length) return value
 
-    // Find the end of the slash command (current cursor position)
-    val beforeSlash = text.substring(0, slashStartIndex)
-    val afterCursor = text.substring(currentPosition)
+    val start = slashStartIndex.coerceIn(0, text.length)
+    val end = value.selection.max.coerceIn(0, text.length)
+    if (start > end) return value
 
-    // Build new text
-    val newText = beforeSlash + command.insertText + afterCursor
-
-    // Calculate new cursor position
-    val insertEnd = slashStartIndex + command.insertText.length
-    val newCursor = insertEnd - command.cursorOffset
+    val newText = text.substring(0, start) + command.insertText + text.substring(end)
+    val newCursor = (start + command.insertText.length - command.cursorOffset)
+        .coerceIn(0, newText.length)
 
     return value.copy(
         text = newText,
@@ -393,7 +390,8 @@ fun applySlashCommand(
  */
 fun detectSlashCommand(value: TextFieldValue): Pair<Int, String>? {
     val text = value.text
-    val cursorPos = value.selection.start
+    if (!value.selection.collapsed) return null
+    val cursorPos = value.selection.start.coerceIn(0, text.length)
 
     if (cursorPos == 0 || text.isEmpty()) return null
 

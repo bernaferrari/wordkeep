@@ -110,10 +110,15 @@ class FileBrowserViewModel(
 
     fun refreshSearchableNotes() {
         viewModelScope.launch {
-            val root = settingsRepository.getNotebookDirectory.first().ifEmpty { defaultNotebookPath }.toPath()
-            _searchableNotes.value = fileRepository.listFilesRecursively(root).filter { file ->
-                val relative = runCatching { file.path.relativeTo(root) }.getOrNull() ?: return@filter false
-                relative.segments.none { it.startsWith(".") } && isNoteFileName(file.name)
+            try {
+                val root = settingsRepository.getNotebookDirectory.first().ifEmpty { defaultNotebookPath }.toPath()
+                _searchableNotes.value = fileRepository.listFilesRecursively(root).filter { file ->
+                    val relative = runCatching { file.path.relativeTo(root) }.getOrNull() ?: return@filter false
+                    relative.segments.none { it.startsWith(".") } && isNoteFileName(file.name)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
         }
     }
@@ -130,6 +135,8 @@ class FileBrowserViewModel(
         currentPathString = resolvedPathString
         try {
             refreshFiles()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             _errorMessage.value = getString(Res.string.failed_to_load_files_with_arg, e.message ?: "")
             messageManager.error(getString(Res.string.failed_to_load_files))
@@ -287,22 +294,41 @@ class FileBrowserViewModel(
     )
 
     fun togglePin(path: Path) {
-        viewModelScope.launch { noteMetadataRepository.togglePinned(path.toString(), nowMillis()) }
+        viewModelScope.launch {
+            try {
+                noteMetadataRepository.togglePinned(path.toString(), nowMillis())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun setLabels(path: String, labels: List<String>) {
-        viewModelScope.launch { operations.setLabels(path, labels) }
+        viewModelScope.launch {
+            try {
+                operations.setLabels(path, labels)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun setColorForSelectedFiles(color: Int?) {
         viewModelScope.launch {
-            val selected = selectionController.selectedFiles.value.toList()
-            if (selected.isEmpty()) {
+            try {
+                val selected = selectionController.selectedFiles.value.toList()
+                if (selected.isEmpty()) {
+                    clearSelection()
+                    return@launch
+                }
+                operations.setColorForFiles(selected, color)
                 clearSelection()
-                return@launch
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
-            operations.setColorForFiles(selected, color)
-            clearSelection()
         }
     }
 }

@@ -50,7 +50,7 @@ internal class FileBrowserActionController(
                     messageManager.error(getString(Res.string.failed_to_move_to_trash))
                 }
             }
-            refreshFiles()
+            if (isTrashMode) loadTrashFiles() else refreshFiles()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -113,7 +113,7 @@ internal class FileBrowserActionController(
             }
         }
         clearSelection()
-        refreshFiles()
+        if (isTrashMode) loadTrashFiles() else refreshFiles()
         if (failures > 0) {
             messageManager.error(getString(Res.string.some_items_not_deleted))
         } else {

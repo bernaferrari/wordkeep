@@ -53,6 +53,37 @@ class IndexNoteMetadataUseCaseTest {
         color = null, preview = "Previously indexed", labels = emptyList(), updatedAt = updatedAt,
     )
 
+
+    @Test
+    fun invoke_failedUpsertMarksDirtyAndRetriesImmediately() = runTest {
+        val base = FakeMetadataRepository(indexed = mutableListOf())
+        var failUpsert = true
+        var upsertAttempts = 0
+        val metadata = object : INoteMetadataRepository by base {
+            override suspend fun upsertFromContent(path: String, content: String, nowMillis: Long) {
+                upsertAttempts++
+                if (failUpsert) throw IllegalStateException("upsert boom")
+                base.upsertFromContent(path, content, nowMillis)
+            }
+        }
+        val reconciliation = MetadataReconciliationState()
+        val useCase = IndexNoteMetadataUseCase(
+            fileRepository = FakeFileRepository(),
+            metadataRepository = metadata,
+            reconciliationState = reconciliation,
+        )
+
+        useCase("/notes".toPath())
+        assertEquals(emptyList(), base.indexed)
+        val attemptsAfterFailure = upsertAttempts
+
+        // Immediately retrying (well under the 10s throttle) must reprocess the file.
+        failUpsert = false
+        useCase("/notes".toPath())
+
+        assertEquals(listOf("/notes/readme.md", "/notes/todo.txt"), base.indexed)
+        kotlin.test.assertTrue(upsertAttempts > attemptsAfterFailure, "failed file must be retried despite throttle")
+    }
 }
 
 private class FakeFileRepository(

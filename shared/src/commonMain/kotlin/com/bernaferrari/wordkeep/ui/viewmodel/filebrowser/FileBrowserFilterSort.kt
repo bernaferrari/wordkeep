@@ -37,6 +37,10 @@ internal fun filterAndSortBrowserFiles(
                 val noteWithLabels = metadataByPath[file.path.toString()]
                 noteWithLabels?.labels?.any { it.name == label } == true && noteWithLabels.isArchived != true
             }
+        } else {
+            result = result.filter { file ->
+                metadataByPath[file.path.toString()]?.isArchived != true
+            }
         }
     } else {
         result = result.filter { file ->

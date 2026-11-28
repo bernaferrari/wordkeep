@@ -21,7 +21,13 @@ class InitializeNotebookUseCase(
         val notebookDir = if (isExternal) {
             notebookPaths.shared
         } else {
-            "$internalFilesDir/Notebook"
+            val trimmedInternal = internalFilesDir.trimEnd('/')
+            val trimmedPrivate = notebookPaths.private.trimEnd('/')
+            when {
+                trimmedInternal.isEmpty() -> notebookPaths.private
+                trimmedInternal == trimmedPrivate -> notebookPaths.private
+                else -> "$trimmedInternal/Notebook"
+            }
         }
         val todoPath = "$notebookDir/todo.txt"
         val quicknotePath = "$notebookDir/quicknote.md"
@@ -62,8 +68,14 @@ class InitializeNotebookUseCase(
             DEFAULT_QUICKNOTE_CONTENT,
         )
 
-        todoFilePath?.toString()?.let { favoritesRepository.addFavorite(it) }
-        quicknoteFilePath?.toString()?.let { favoritesRepository.addFavorite(it) }
+        // Only favorite newly created files — re-running must not re-favorite files
+        // the user explicitly unfavorited.
+        if (todoExisting == null) {
+            todoFilePath?.toString()?.let { favoritesRepository.addFavorite(it) }
+        }
+        if (quickExisting == null) {
+            quicknoteFilePath?.toString()?.let { favoritesRepository.addFavorite(it) }
+        }
     }
 
     private companion object {

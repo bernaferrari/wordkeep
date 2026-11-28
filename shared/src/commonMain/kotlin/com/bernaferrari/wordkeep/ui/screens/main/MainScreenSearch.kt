@@ -207,10 +207,15 @@ internal fun SearchScreen(
                 ) { file ->
                     val highlight = MaterialTheme.colorScheme.tertiaryContainer
                     val onHighlight = MaterialTheme.colorScheme.onTertiaryContainer
-                    val title = remember(file.name, query, highlight) {
-                        highlightMatches(file.name.substringBeforeLast('.'), query, highlight, onHighlight)
+                    val title = remember(file.path, query, highlight, onHighlight) {
+                        highlightMatches(
+                            com.bernaferrari.wordkeep.data.local.db.titleFromPath(file.path.toString()),
+                            query,
+                            highlight,
+                            onHighlight,
+                        )
                     }
-                    val snippets = remember(file.preview, query, highlight) {
+                    val snippets = remember(file.preview, query, highlight, onHighlight) {
                         searchSnippets(file.preview.orEmpty(), query)
                             .map { highlightMatches(it, query, highlight, onHighlight) }
                     }

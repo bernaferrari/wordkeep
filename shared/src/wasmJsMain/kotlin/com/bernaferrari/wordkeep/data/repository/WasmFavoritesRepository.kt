@@ -15,12 +15,12 @@ internal class WasmFavoritesRepository : IFavoritesRepository {
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun loadSet(key: String): Set<String> {
-        val raw = BrowserStorage.getString(key) ?: return emptySet()
+        val raw = runCatching { BrowserStorage.getString(key) }.getOrNull() ?: return emptySet()
         return runCatching { json.decodeFromString<List<String>>(raw).toSet() }.getOrDefault(emptySet())
     }
 
     private fun loadList(key: String): List<String> {
-        val raw = BrowserStorage.getString(key) ?: return emptyList()
+        val raw = runCatching { BrowserStorage.getString(key) }.getOrNull() ?: return emptyList()
         return runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
     }
 
@@ -53,22 +53,22 @@ internal class WasmFavoritesRepository : IFavoritesRepository {
         favoritesState.value = loadSet(FAV_KEY).map { it.replaceMovedPath(oldPath, newPath) }.toSet()
         recentState.value = loadList(RECENT_KEY).map { it.replaceMovedPath(oldPath, newPath) }
         persistFav()
-        BrowserStorage.setString(RECENT_KEY, json.encodeToString(recentState.value))
+        runCatching { BrowserStorage.setString(RECENT_KEY, json.encodeToString(recentState.value)) }
     }
 
     override suspend fun recordFileAccess(path: String) {
         val latest = loadList(RECENT_KEY)
         recentState.value = listOf(path) + latest.filter { it != path }.take(9)
-        BrowserStorage.setString(RECENT_KEY, json.encodeToString(recentState.value))
+        runCatching { BrowserStorage.setString(RECENT_KEY, json.encodeToString(recentState.value)) }
     }
 
     override suspend fun clearRecentFiles() {
         recentState.value = emptyList()
-        BrowserStorage.setString(RECENT_KEY, "[]")
+        runCatching { BrowserStorage.setString(RECENT_KEY, "[]") }
     }
 
     private fun persistFav() {
-        BrowserStorage.setString(FAV_KEY, json.encodeToString(favoritesState.value.toList()))
+        runCatching { BrowserStorage.setString(FAV_KEY, json.encodeToString(favoritesState.value.toList())) }
     }
 
     private companion object {

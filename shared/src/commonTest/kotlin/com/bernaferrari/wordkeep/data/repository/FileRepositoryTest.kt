@@ -139,4 +139,47 @@ class FileRepositoryTest {
 
         fun read(path: Path): String = fs.read(path) { readUtf8() }
     }
+
+    @Test
+    fun decodeUtf8Preview_trimsIncompleteTrailingSequence() {
+        val emoji = "\uD83D\uDE00" // 4-byte UTF-8
+        val bytes = ("a".repeat(1498) + emoji).encodeToByteArray()
+        val truncated = bytes.copyOf(1500) // cuts the emoji mid-sequence
+
+        val decoded = decodeUtf8Preview(truncated, truncated = true)
+
+        assertFalse(decoded.contains('\uFFFD'), "preview must not contain replacement characters")
+        assertTrue(decoded.endsWith("a"))
+    }
+
+    @Test
+    fun decodeUtf8Preview_untruncatedDecodesEverything() {
+        val text = "hello \u4E16\u754C"
+        assertEquals(text, decodeUtf8Preview(text.encodeToByteArray(), truncated = false))
+    }
+
+    @Test
+    fun getFileInfo_multibyteAcrossPreviewBoundaryHasNoReplacementChar() = runTest {
+        val fixture = fileFixture()
+        val emoji = "\uD83D\uDE00"
+        val content = "x".repeat(1498) + emoji + "y".repeat(50)
+        val path = fixture.write("big.md", content)
+
+        val info = fixture.files.getFileInfo(path)
+
+        assertNotNull(info)
+        val preview = assertNotNull(info.preview)
+        assertFalse(preview.contains('\uFFFD'), "file preview must not contain replacement characters")
+    }
+
+    @Test
+    fun getFileInfo_dotfileHasNoExtension() = runTest {
+        val fixture = fileFixture()
+        val path = fixture.write(".env", "SECRET=1")
+
+        val info = fixture.files.getFileInfo(path)
+
+        assertNotNull(info)
+        assertEquals("", info.extension)
+    }
 }

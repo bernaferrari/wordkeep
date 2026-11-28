@@ -46,6 +46,11 @@ class IndexNoteMetadataUseCase(
             val content = fileRepository.readText(file.path)
             if (content == null || !fileRepository.isFile(file.path)) {
                 if (dirty) skippedDirtyFile = true
+                if (content == null && fileRepository.isFile(file.path)) {
+                    // Transient read failure of an existing file — retry next pass.
+                    anyFailure = true
+                    reconciliationState.markDirty(path)
+                }
                 continue
             }
 
@@ -57,6 +62,7 @@ class IndexNoteMetadataUseCase(
             } catch (_: Exception) {
                 if (dirty) skippedDirtyFile = true
                 anyFailure = true
+                reconciliationState.markDirty(path)
             }
         }
 
@@ -73,6 +79,7 @@ class IndexNoteMetadataUseCase(
                 } catch (_: Exception) {
                     if (path in pending.dirtyPaths) skippedDirtyFile = true
                     anyFailure = true
+                    reconciliationState.markFullScanNeeded()
                 }
             }
         }
@@ -89,6 +96,8 @@ class IndexNoteMetadataUseCase(
             reconciledPaths = reconciledPaths,
             clearedFullScan = pending.fullScanNeeded && !anyFailure && !skippedDirtyFile,
         )
-        lastScan = root to TimeSource.Monotonic.markNow()
+        if (!anyFailure && !skippedDirtyFile) {
+            lastScan = root to TimeSource.Monotonic.markNow()
+        }
     }
 }

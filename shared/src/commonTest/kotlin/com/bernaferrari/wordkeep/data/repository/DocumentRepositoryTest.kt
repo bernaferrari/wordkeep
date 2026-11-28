@@ -247,4 +247,19 @@ class DocumentRepositoryTest {
             return IndexNoteMetadataUseCase(files, metadata, reconciliation)
         }
     }
+
+    @Test
+    fun loadDocument_recognizesTodoInsideCustomNotebookDirectory() = runTest {
+        val fixture = documentFixture()
+        fixture.settings.setNotebookDirectory("/Custom")
+        fixture.settings.setTodoFilePath("")
+        fixture.fs.createDirectories("/Custom".toPath())
+        val path = "/Custom/todo.txt".toPath()
+        fixture.fs.write(path) { writeUtf8("task one") }
+
+        val document = fixture.documents.loadDocument(path)
+
+        assertNotNull(document)
+        assertEquals(com.bernaferrari.wordkeep.domain.model.DocumentFormat.TODOTXT, document.format)
+    }
 }

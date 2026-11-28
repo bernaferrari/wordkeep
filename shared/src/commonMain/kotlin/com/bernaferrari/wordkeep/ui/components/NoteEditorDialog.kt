@@ -57,7 +57,7 @@ fun NoteEditorDialog(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     // EditorScreen commits pending edits before invoking onDismiss.
-                    onClick = { dismissHandler?.invoke() },
+                    onClick = { (dismissHandler ?: onDismiss).invoke() },
                 ),
         )
 

@@ -65,13 +65,30 @@ fun parseOutline(text: String): List<OutlineItem> {
     val items = mutableListOf<OutlineItem>()
     val lines = text.split("\n")
     var charOffset = 0
+    var insideFence = false
+    var fenceChar = '`'
+    var fenceLength = 0
 
     lines.forEachIndexed { lineIndex, line ->
-        val headerMatch = Regex("^(#{1,6})\\s+(.+)$").find(line.trim())
-        if (headerMatch != null) {
-            val level = headerMatch.groupValues[1].length
-            val headerText = headerMatch.groupValues[2].trim()
-            items.add(OutlineItem(level, headerText, lineIndex, charOffset))
+        val marker = markdownFenceMarker(line)
+        if (!insideFence && marker != null && marker.canOpen) {
+            insideFence = true
+            fenceChar = marker.char
+            fenceLength = marker.length
+        } else if (insideFence) {
+            if (
+                marker != null && marker.canClose &&
+                marker.char == fenceChar && marker.length >= fenceLength
+            ) {
+                insideFence = false
+            }
+        } else {
+            val headerMatch = Regex("^(#{1,6})\\s+(.+)$").find(line.trim())
+            if (headerMatch != null) {
+                val level = headerMatch.groupValues[1].length
+                val headerText = headerMatch.groupValues[2].trim()
+                items.add(OutlineItem(level, headerText, lineIndex, charOffset))
+            }
         }
         charOffset += line.length + 1 // +1 for newline
     }
@@ -101,7 +118,7 @@ fun OutlinePanel(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         scrimColor = sheetScrimColor(),
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = modifier
     ) {

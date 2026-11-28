@@ -41,7 +41,7 @@ fun LabelsDialog(
     onConfirm: (List<String>) -> Unit
 ) {
     val initialText = initialLabels.joinToString(", ")
-    val textState = remember { mutableStateOf(initialText) }
+    val textState = remember(initialLabels) { mutableStateOf(initialText) }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -103,6 +103,7 @@ fun LabelsDialog(
                                 .split(",")
                                 .map { it.trim() }
                                 .filter { it.isNotEmpty() }
+                                .distinct()
                             onConfirm(labels)
                         }
                     ) {

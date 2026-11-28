@@ -48,9 +48,12 @@ class MarkorNotesWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val recent = widgetRecentNotes(context).take(3)
-        val openNotebook = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val openNotebook = Intent(context, MainActivity::class.java)
+            .setData(android.net.Uri.parse("wordkeep://widget/notebook"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val quickNote = Intent(context, MainActivity::class.java)
             .setAction(MainActivity.ACTION_OPEN_WIDGET)
+            .setData(android.net.Uri.parse("wordkeep://widget/quick_note"))
             .putExtra(MainActivity.EXTRA_WIDGET_NOTE, "quick_note")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
@@ -134,7 +137,7 @@ class MarkorNotesWidget : GlanceAppWidget() {
                         Text(context.getString(R.string.widget_no_recent_notes), style = TextStyle(color = ColorProvider(Color.White)))
                     }
                     recent.forEach { path ->
-                        RecentNoteItem(path.substringAfterLast('/').substringBeforeLast('.'), widgetRecentNoteIntent(context, path))
+                        RecentNoteItem(com.bernaferrari.wordkeep.data.local.db.titleFromPath(path), widgetRecentNoteIntent(context, path))
                         Spacer(modifier = GlanceModifier.height(4.dp))
                     }
 

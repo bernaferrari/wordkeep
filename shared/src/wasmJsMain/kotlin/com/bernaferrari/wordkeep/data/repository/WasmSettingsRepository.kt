@@ -15,13 +15,13 @@ import org.koin.core.annotation.Single
 @Single(binds = [ISettingsRepository::class])
 internal class WasmSettingsRepository : ISettingsRepository {
     private fun boolFlow(key: String, default: Boolean) =
-        MutableStateFlow(BrowserStorage.getBoolean(key, default))
+        MutableStateFlow(runCatching { BrowserStorage.getBoolean(key, default) }.getOrDefault(default))
 
     private fun stringFlow(key: String, default: String) =
-        MutableStateFlow(BrowserStorage.getString(key) ?: default)
+        MutableStateFlow(runCatching { BrowserStorage.getString(key) }.getOrNull() ?: default)
 
     private fun intFlow(key: String, default: Int) =
-        MutableStateFlow(BrowserStorage.getInt(key, default))
+        MutableStateFlow(runCatching { BrowserStorage.getInt(key, default) }.getOrDefault(default))
 
     private val isFirstRunState = boolFlow("markor.settings.isFirstRun", true)
     private val showHiddenState = boolFlow("markor.settings.showHidden", false)
@@ -55,17 +55,17 @@ internal class WasmSettingsRepository : ISettingsRepository {
 
     private fun setBool(state: MutableStateFlow<Boolean>, key: String, value: Boolean) {
         state.value = value
-        BrowserStorage.setBoolean(key, value)
+        runCatching { BrowserStorage.setBoolean(key, value) }
     }
 
     private fun setString(state: MutableStateFlow<String>, key: String, value: String) {
         state.value = value
-        BrowserStorage.setString(key, value)
+        runCatching { BrowserStorage.setString(key, value) }
     }
 
     private fun setInt(state: MutableStateFlow<Int>, key: String, value: Int) {
         state.value = value
-        BrowserStorage.setInt(key, value)
+        runCatching { BrowserStorage.setInt(key, value) }
     }
 
     override suspend fun setFirstRun(value: Boolean) =

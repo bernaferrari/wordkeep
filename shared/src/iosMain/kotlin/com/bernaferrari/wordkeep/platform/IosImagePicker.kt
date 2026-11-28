@@ -19,13 +19,17 @@ import platform.posix.memcpy
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 object IosImagePicker {
+    private var activeDelegate: PickerDelegate? = null
+
     fun launch(onResult: (PickedImage?) -> Unit) {
         val presenter = IosPlatformHolder.rootViewController ?: run {
             onResult(null)
             return
         }
 
-        val pickerDelegate = PickerDelegate(onResult)
+        val pickerDelegate = PickerDelegate(onResult) {
+            activeDelegate = null
+        }
 
         val picker = UIImagePickerController().apply {
             sourceType = UIImagePickerControllerSourceType.UIImagePickerControllerSourceTypePhotoLibrary
@@ -33,6 +37,7 @@ object IosImagePicker {
             delegate = pickerDelegate
         }
 
+        activeDelegate = pickerDelegate
         presenter.presentViewController(picker, animated = true, completion = null)
     }
 }
@@ -40,6 +45,7 @@ object IosImagePicker {
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 private class PickerDelegate(
     private val onResult: (PickedImage?) -> Unit,
+    private val onComplete: () -> Unit,
 ) : NSObject(), UIImagePickerControllerDelegateProtocol, UINavigationControllerDelegateProtocol {
 
     override fun imagePickerController(
@@ -48,11 +54,13 @@ private class PickerDelegate(
     ) {
         picker.dismissViewControllerAnimated(true, completion = null)
         onResult(extractPickedImage(didFinishPickingMediaWithInfo))
+        onComplete()
     }
 
     override fun imagePickerControllerDidCancel(picker: UIImagePickerController) {
         picker.dismissViewControllerAnimated(true, completion = null)
         onResult(null)
+        onComplete()
     }
 }
 

@@ -33,4 +33,9 @@ class FocusModeTest {
     fun getCurrentParagraphIndex_emptyText_returnsZero() {
         assertEquals(0, getCurrentParagraphIndex("", 0))
     }
+
+    @Test
+    fun getCurrentParagraphIndex_negativeCursorReturnsZero() {
+        assertEquals(0, getCurrentParagraphIndex("hello\nworld", -5))
+    }
 }

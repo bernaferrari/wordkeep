@@ -113,6 +113,8 @@ fun ShareDialog(
                             try {
                                 shareService.shareFile(filePath, "Share Note")
                                 onDismiss()
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 error = "Failed to share: ${e.message}"
                             }
@@ -141,6 +143,8 @@ fun ShareDialog(
                                         "Share Note with Images"
                                     )
                                     onDismiss()
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     error = "Failed to share: ${e.message}"
                                 }

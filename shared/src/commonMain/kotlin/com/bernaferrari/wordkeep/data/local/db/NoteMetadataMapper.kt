@@ -38,7 +38,7 @@ object NoteMetadataMapper {
         existing: NoteEntity?,
         nowMillis: Long
     ): NoteEntity {
-        val title = path.substringAfterLast("/").substringBeforeLast(".")
+        val title = titleFromPath(path)
         return NoteEntity(
             id = existing?.id ?: 0,
             path = path,
@@ -64,7 +64,7 @@ object NoteMetadataMapper {
             val withoutHashes = trimmed.trimStart('#').trim()
             if (withoutHashes.isNotEmpty()) return withoutHashes
         }
-        return path.substringAfterLast("/").substringBeforeLast(".")
+        return titleFromPath(path)
     }
 
     private fun extractPreview(content: String): String? {
@@ -80,8 +80,14 @@ object NoteMetadataMapper {
         return Regex("\\b\\w+\\b").findAll(content).count()
     }
 
-    private fun inferNoteType(path: String): String {
-        val ext = path.substringAfterLast(".", "").lowercase()
+    internal fun inferNoteType(path: String): String {
+        val fileName = path.substringAfterLast('/').substringAfterLast('\\')
+        val dotIndex = fileName.lastIndexOf('.')
+        val ext = if (dotIndex > 0 && dotIndex < fileName.length - 1) {
+            fileName.substring(dotIndex + 1).lowercase()
+        } else {
+            ""
+        }
         return when (ext) {
             "md", "markdown" -> "markdown"
             "txt", "todo" -> "text"
@@ -96,5 +102,16 @@ object NoteMetadataMapper {
         val regex = Regex("!\\[.*?]\\((.*?)\\)")
         val match = regex.find(content)
         return match?.groupValues?.get(1)
+    }
+}
+
+/** Dotfile-safe title extraction shared by metadata, widgets, and editor UI. */
+fun titleFromPath(path: String): String {
+    val fileName = path.substringAfterLast('/').substringAfterLast('\\')
+    val dotIndex = fileName.lastIndexOf('.')
+    return if (dotIndex > 0 && dotIndex < fileName.length - 1) {
+        fileName.substring(0, dotIndex)
+    } else {
+        fileName
     }
 }

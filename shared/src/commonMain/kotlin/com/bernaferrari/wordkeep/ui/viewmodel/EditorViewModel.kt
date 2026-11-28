@@ -79,12 +79,25 @@ class EditorViewModel(
                 try {
                     documentRepository.loadDocument(path.toPath())?.let { loaded ->
                         content = TextFieldValue(loaded.content)
-                        titleInput = loaded.title.ifBlank { loaded.name.substringBeforeLast(".") }
-                        val metadata = metadataRepository.getNoteByPath(path)
+                        titleInput = loaded.title.ifBlank {
+                            com.bernaferrari.wordkeep.data.local.db.titleFromPath(loaded.path.toString())
+                        }
+                        val metadata = try {
+                            metadataRepository.getNoteByPath(path)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            null
+                        }
                         noteColor = metadata?.color
                         isArchived = metadata?.isArchived == true
                         document = loaded
-                        favoritesRepository.recordFileAccess(path)
+                        try {
+                            favoritesRepository.recordFileAccess(path)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                        }
                     }
                 } catch (error: CancellationException) {
                     throw error
@@ -120,15 +133,20 @@ class EditorViewModel(
                 val conflict = conflictState
                 val copyPath = conflict?.conflictCopyPath
                 if (conflict != null && copyPath != null) {
-                    val copyDocument = documentRepository.loadDocument(copyPath)
-                        ?: Document.fromPath(copyPath)
-                    if (copyDocument.content != content.text) {
-                        documentRepository.saveDocument(
-                            document = copyDocument,
-                            content = content.text,
-                            conflictPolicy = ConflictPolicy.OVERWRITE,
-                            existingConflictCopyPath = copyPath,
-                        )
+                    try {
+                        val copyDocument = documentRepository.loadDocument(copyPath)
+                            ?: Document.fromPath(copyPath)
+                        if (copyDocument.content != content.text) {
+                            documentRepository.saveDocument(
+                                document = copyDocument,
+                                content = content.text,
+                                conflictPolicy = ConflictPolicy.OVERWRITE,
+                                existingConflictCopyPath = copyPath,
+                            )
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
                     }
                     false
                 } else {
@@ -244,7 +262,7 @@ class EditorViewModel(
         autosave?.cancel()
         autosave = null
         document = copyDocument
-        titleInput = copyDocument.title.ifBlank { copyDocument.name.substringBeforeLast(".") }
+        titleInput = copyDocument.title.ifBlank { com.bernaferrari.wordkeep.data.local.db.titleFromPath(copyDocument.path.toString()) }
         conflictState = null
         true
     }
@@ -256,7 +274,7 @@ class EditorViewModel(
         autosave = null
         document = diskDocument
         content = TextFieldValue(diskDocument.content)
-        titleInput = diskDocument.title.ifBlank { diskDocument.name.substringBeforeLast(".") }
+        titleInput = diskDocument.title.ifBlank { com.bernaferrari.wordkeep.data.local.db.titleFromPath(diskDocument.path.toString()) }
         conflictState = null
         true
     }
