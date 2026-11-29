@@ -32,9 +32,11 @@ internal const val BLOB_KEY_PREFIX = "markor.web.fs.v2.blob."
 
 @Serializable
 internal data class FsIndex(
-    val revision: Long = 0L,
-    val directories: Set<String> = emptySet(),
-    val files: Map<String, FsFileEntry> = emptyMap(),
+    // All v2 writes use encodeDefaults=true, so a payload missing any of these keys is
+    // corrupted or foreign — never accept it as a valid index of any shape.
+    @kotlinx.serialization.Required val revision: Long = 0L,
+    @kotlinx.serialization.Required val directories: Set<String> = emptySet(),
+    @kotlinx.serialization.Required val files: Map<String, FsFileEntry> = emptyMap(),
 )
 
 @Serializable
@@ -61,7 +63,7 @@ private data class FsLockRecord(
 internal class KeyValueFileSystem(
     private val store: KeyValueStore,
     private val clock: () -> Long = { nowMillis() },
-    seedDirectories: Set<String> = setOf("/Notebook"),
+    private val seedDirectories: Set<String> = setOf("/Notebook"),
 ) : FileSystem() {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val lockOwner = Uuid.random().toString()
@@ -70,7 +72,7 @@ internal class KeyValueFileSystem(
 
     init {
         val booted = runCatching {
-            bootFromStorage(seedDirectories)
+            bootFromStorageUnderLease(seedDirectories)
         }
         if (booted.isFailure) {
             // Restricted/throwing storage (private browsing, quota errors): fall back to an
@@ -86,12 +88,86 @@ internal class KeyValueFileSystem(
         }
     }
 
+    /** Storage read that never swallows failures: any store exception becomes an [IOException]. */
+    private fun strictGetString(key: String): String? = try {
+        store.getString(key)
+    } catch (e: IOException) {
+        throw e
+    } catch (e: Throwable) {
+        throw IOException("Failed to read storage: ${e.message}", e)
+    }
+
+    /**
+     * Authoritative index read for mutations. Requires a valid persisted v2 index:
+     * corrupt payloads are an error (never silently empty, never a stale cache), and a
+     * missing index triggers exactly one boot/migration retry under the exclusive lock —
+     * never an empty initialization over existing legacy data.
+     */
+    private fun readStrictIndex(): FsIndex {
+        val raw = strictGetString(INDEX_KEY)
+        if (raw != null && raw == cachedRawIndex && cachedIndex != null) return cachedIndex!!
+        if (raw == null) {
+            bootUnderLock()
+            val rebooted = strictGetString(INDEX_KEY)
+                ?: throw IOException("Notebook storage initialization failed")
+            return decodeStrictIndex(rebooted)
+        }
+        return decodeStrictIndex(raw)
+    }
+
+    private fun decodeStrictIndex(raw: String): FsIndex {
+        val decoded = runCatching { json.decodeFromString<FsIndex>(raw) }.getOrNull()
+            ?: throw IOException("Notebook index is corrupted")
+        cachedRawIndex = raw
+        cachedIndex = decoded
+        return decoded
+    }
+
+    private fun bootUnderLock() {
+        bootFromStorageUnderLease(seedDirectories)
+    }
+
+    /**
+     * Initial index creation/migration always happens under the exclusive lease, with
+     * ownership re-verified just before the first index publish — a lease lost mid-boot
+     * must fail the boot rather than publish over another owner's storage.
+     */
+    private fun bootFromStorageUnderLease(seedDirectories: Set<String>) {
+        // The boot retry can run inside an outer mutation's lease — never release a lease
+        // this instance already holds, or the outer commit would lose ownership.
+        val existing = readLockRecord()
+        val alreadyHeld = existing?.owner == lockOwner && existing.expiresAtMillis > clock()
+        if (!alreadyHeld) acquireLock()
+        try {
+            // Re-check after acquiring: another writer may have completed the boot.
+            if (strictGetString(INDEX_KEY) == null) {
+                verifyLockOwnershipForBoot()
+                bootFromStorage(seedDirectories)
+            }
+        } finally {
+            if (!alreadyHeld) releaseLock()
+        }
+    }
+
+    private fun verifyLockOwnershipForBoot() {
+        val record = readLockRecord()
+        if (record?.owner != lockOwner || record.expiresAtMillis <= clock()) {
+            throw IOException("Notebook storage lock was lost during initialization")
+        }
+    }
+
     private fun bootFromStorage(seedDirectories: Set<String>) {
-        val rawIndex = store.getString(INDEX_KEY)
-        if (rawIndex.isNullOrBlank()) {
-            val legacyRaw = store.getString(LEGACY_V1_KEY)
-            val legacy = legacyRaw?.let {
-                runCatching { json.decodeFromString<LegacyFsSnapshot>(it) }.getOrNull()
+        val rawIndex = strictGetString(INDEX_KEY)
+        // Only null means missing. A blank or corrupt payload must surface as corruption
+        // through strict reads — never be overwritten by a fresh empty index.
+        if (rawIndex == null) {
+            val legacyRaw = strictGetString(LEGACY_V1_KEY)
+            val legacy = when {
+                legacyRaw == null -> null
+                else -> runCatching { json.decodeFromString<LegacyFsSnapshot>(legacyRaw) }.getOrNull()
+                    // A present-but-corrupt legacy snapshot is an error — never treat it as
+                    // "nothing to migrate" and never initialize empty storage over it.
+                    ?: throw IOException("Legacy notebook snapshot is corrupted")
             }
             if (legacy != null && (legacy.files.isNotEmpty() || legacy.directories.isNotEmpty())) {
                 val directories = legacy.directories
@@ -99,25 +175,34 @@ internal class KeyValueFileSystem(
                     .filter { it != "/" }
                     .toMutableSet()
                 val files = mutableMapOf<String, FsFileEntry>()
+                val uncommittedBlobs = mutableListOf<String>()
 
-                for ((rawPath, bytes) in legacy.files) {
-                    val normalized = normalizePathString(rawPath)
-                    if (normalized == "/") continue
-                    generateParentPaths(normalized).forEach { parent ->
-                        if (parent != "/") directories += parent
+                try {
+                    for ((rawPath, bytes) in legacy.files) {
+                        val normalized = normalizePathString(rawPath)
+                        if (normalized == "/") continue
+                        generateParentPaths(normalized).forEach { parent ->
+                            if (parent != "/") directories += parent
+                        }
+                        val blobKey = "${BLOB_KEY_PREFIX}${Uuid.random()}"
+                        setStorageString(blobKey, Base64.encode(bytes))
+                        uncommittedBlobs += blobKey
+                        files[normalized] = FsFileEntry(
+                            blobKey = blobKey,
+                            size = bytes.size.toLong(),
+                            lastModifiedAtMillis = clock(),
+                            version = 1L,
+                        )
                     }
-                    val blobKey = "${BLOB_KEY_PREFIX}${Uuid.random()}"
-                    setStorageString(blobKey, Base64.encode(bytes))
-                    files[normalized] = FsFileEntry(
-                        blobKey = blobKey,
-                        size = bytes.size.toLong(),
-                        lastModifiedAtMillis = clock(),
-                        version = 1L,
-                    )
-                }
 
-                writeIndex(FsIndex(revision = 1L, directories = directories, files = files))
-                store.remove(LEGACY_V1_KEY)
+                    writeIndex(FsIndex(revision = 1L, directories = directories, files = files))
+                } catch (e: Throwable) {
+                    // Roll back only the blobs created by this failed migration attempt.
+                    uncommittedBlobs.forEach { blob -> runCatching { store.remove(blob) } }
+                    throw e
+                }
+                // The legacy key is removed only after the new index committed, best-effort.
+                runCatching { store.remove(LEGACY_V1_KEY) }
             } else {
                 writeIndex(
                     FsIndex(
@@ -132,19 +217,58 @@ internal class KeyValueFileSystem(
         }
     }
 
+    /**
+     * Authoritative readability check used at browser boot: performs a strict index read
+     * (including the single boot/migration retry) and throws on any corruption or storage
+     * failure, so the loading shell can surface the error instead of running against a
+     * fabricated empty notebook.
+     */
+    internal fun requireReadableIndex() {
+        readStrictIndex()
+    }
+
+    /**
+     * Authoritative metadata lookup for destructive decisions (e.g. prune checks): uses
+     * only the strict index — never the lenient browsing fallback or seed index — so an
+     * unreadable store can never masquerade as a confirmed-absent file.
+     */
+    internal fun metadataAuthoritative(path: Path): FileMetadata? {
+        val normalized = normalizePathString(path.toString())
+        val index = readStrictIndex()
+        return when {
+            normalized == "/" -> FileMetadata(isRegularFile = false, isDirectory = true)
+            normalized in index.directories -> FileMetadata(isRegularFile = false, isDirectory = true)
+            else -> index.files[normalized]?.let { entry ->
+                FileMetadata(
+                    isRegularFile = true,
+                    isDirectory = false,
+                    size = entry.size,
+                    lastModifiedAtMillis = entry.lastModifiedAtMillis,
+                )
+            }
+        }
+    }
+
     internal fun invalidateCache() {
         cachedRawIndex = null
         cachedIndex = null
     }
 
+    /**
+     * Lenient index read for read-only browsing only. On unavailable or unreadable storage
+     * falls back to the last good (or seed) index so the UI can still render — mutations
+     * must use [readStrictIndex] instead, which never falls back.
+     */
     private fun readIndex(): FsIndex {
         val raw = runCatching { store.getString(INDEX_KEY) }.getOrElse {
             return cachedIndex ?: FsIndex()
         }
         if (raw != null && raw == cachedRawIndex && cachedIndex != null) return cachedIndex!!
-        val decoded = raw?.let {
-            runCatching { json.decodeFromString<FsIndex>(it) }.getOrNull()
-        } ?: FsIndex()
+        if (raw == null) return cachedIndex ?: FsIndex()
+        val decoded = runCatching { json.decodeFromString<FsIndex>(raw) }.getOrNull()
+            // A malformed index is never adopted as authoritative state: keep the last good
+            // index for browsing so it can never be silently overwritten later.
+            ?: return cachedIndex ?: FsIndex()
         cachedRawIndex = raw
         cachedIndex = decoded
         return decoded
@@ -174,20 +298,42 @@ internal class KeyValueFileSystem(
     }
 
     private fun readLockRecord(): FsLockRecord? {
-        val raw = runCatching { store.getString(LOCK_KEY) }.getOrNull() ?: return null
+        val raw = strictGetString(LOCK_KEY) ?: return null
+        // A present-but-corrupt lock record must fail closed: treating it as absent would
+        // let two writers believe they each own the lease.
         return runCatching { json.decodeFromString<FsLockRecord>(raw) }.getOrNull()
+            ?: throw IOException("Notebook storage lock record is corrupted")
     }
 
+    private fun writeLockRecord() {
+        val now = clock()
+        store.setString(
+            LOCK_KEY,
+            json.encodeToString(FsLockRecord(lockOwner, now + LOCK_TTL_MILLIS)),
+        )
+    }
+
+    /** Throws [IOException] when a foreign unexpired owner holds the lease or the grant fails. */
     private fun acquireLock() {
-        runCatching {
-            val now = clock()
-            val current = readLockRecord()
-            if (current == null || current.expiresAtMillis <= now) {
-                store.setString(
-                    LOCK_KEY,
-                    json.encodeToString(FsLockRecord(lockOwner, now + LOCK_TTL_MILLIS)),
-                )
-            }
+        val now = clock()
+        val current = readLockRecord()
+        if (current != null && current.owner != lockOwner && current.expiresAtMillis > now) {
+            throw IOException("Notebook storage is locked by another session")
+        }
+        try {
+            writeLockRecord()
+        } catch (e: IOException) {
+            throw e
+        } catch (e: Throwable) {
+            throw IOException("Failed to acquire notebook lock: ${e.message}", e)
+        }
+    }
+
+    /** Re-verify ownership before committing; ownership loss is an error, never silent. */
+    private fun verifyLockOwnership() {
+        val record = readLockRecord()
+        if (record?.owner != lockOwner) {
+            throw IOException("Notebook storage lock was lost during mutation")
         }
     }
 
@@ -200,13 +346,16 @@ internal class KeyValueFileSystem(
     private fun mutateIndex(transform: (FsIndex) -> Pair<FsIndex, List<String>>) {
         acquireLock()
         try {
-            val current = readIndex()
+            val current = readStrictIndex()
             val (updated, blobsToDelete) = transform(current)
             val revised = updated.copy(revision = current.revision + 1L)
+            verifyLockOwnership()
             writeIndex(revised)
+            // Post-commit cleanup is strictly best-effort: a failing remove must never
+            // propagate, so callers can never mistake it for a commit failure.
             val referenced = revised.files.values.mapTo(hashSetOf()) { it.blobKey }
             blobsToDelete.forEach { blobKey ->
-                if (blobKey !in referenced) store.remove(blobKey)
+                if (blobKey !in referenced) runCatching { store.remove(blobKey) }
             }
         } finally {
             releaseLock()
@@ -223,26 +372,28 @@ internal class KeyValueFileSystem(
         val normalized = normalizePath(path)
         validateWriteTarget(normalized, mustCreate = mustCreate, mustExist = mustExist)
 
-        val initialIndex = readIndex()
-        val existing = initialIndex.files[normalized]
-        val finalBytes = if (append && existing != null) {
-            val existingRaw = store.getString(existing.blobKey)
-                ?: throw FileNotFoundException("Missing blob for file: $path")
-            decodeBlob(existingRaw, path) + bytes
-        } else {
-            bytes
-        }
-
-        val newBlobKey = "${BLOB_KEY_PREFIX}${Uuid.random()}"
-        setStorageString(newBlobKey, Base64.encode(finalBytes))
-
+        // The blob is staged first; it is deleted only if the index mutation fails before
+        // commit. Post-commit cleanup failures can never reach this catch (they are
+        // best-effort inside mutateIndex), so a committed blob is never removed here.
+        var newBlobKey: String? = null
         try {
             mutateIndex { current ->
                 validateWriteTarget(current, normalized, mustCreate = mustCreate, mustExist = mustExist)
                 val currentExisting = current.files[normalized]
+                // Append reads happen inside the same mutation as the write commit.
+                val finalBytes = if (append && currentExisting != null) {
+                    val existingRaw = strictGetString(currentExisting.blobKey)
+                        ?: throw FileNotFoundException("Missing blob for file: $path")
+                    decodeBlob(existingRaw, path) + bytes
+                } else {
+                    bytes
+                }
+                val blobKey = "${BLOB_KEY_PREFIX}${Uuid.random()}"
+                setStorageString(blobKey, Base64.encode(finalBytes))
+                newBlobKey = blobKey
                 val updatedFiles = current.files.toMutableMap()
                 updatedFiles[normalized] = FsFileEntry(
-                    blobKey = newBlobKey,
+                    blobKey = blobKey,
                     size = finalBytes.size.toLong(),
                     lastModifiedAtMillis = clock(),
                     version = (currentExisting?.version ?: 0L) + 1L,
@@ -251,7 +402,7 @@ internal class KeyValueFileSystem(
                 updated to listOfNotNull(currentExisting?.blobKey)
             }
         } catch (e: Exception) {
-            runCatching { store.remove(newBlobKey) }
+            newBlobKey?.let { blob -> runCatching { store.remove(blob) } }
             throw e
         }
     }
@@ -340,7 +491,7 @@ internal class KeyValueFileSystem(
         val index = readIndex()
         if (normalized == "/" || normalized in index.directories) throw IOException("Is a directory: $file")
         val entry = index.files[normalized] ?: throw FileNotFoundException("No such file: $file")
-        val raw = store.getString(entry.blobKey) ?: throw FileNotFoundException("Missing blob for file: $file")
+        val raw = strictGetString(entry.blobKey) ?: throw FileNotFoundException("Missing blob for file: $file")
         return Buffer().apply { write(decodeBlob(raw, file)) }
     }
 
@@ -365,7 +516,7 @@ internal class KeyValueFileSystem(
         val index = readIndex()
         if (normalized == "/" || normalized in index.directories) throw IOException("Is a directory: $file")
         val entry = index.files[normalized] ?: throw FileNotFoundException("No such file: $file")
-        val raw = store.getString(entry.blobKey) ?: throw FileNotFoundException("Missing blob for file: $file")
+        val raw = strictGetString(entry.blobKey) ?: throw FileNotFoundException("Missing blob for file: $file")
         return InMemoryPersistingFileHandle(
             readWrite = false,
             initialBytes = decodeBlob(raw, file),
@@ -377,7 +528,7 @@ internal class KeyValueFileSystem(
         validateWriteTarget(normalized, mustCreate = mustCreate, mustExist = mustExist)
         val existing = readIndex().files[normalized]
         val initialBytes = existing?.let { entry ->
-            val raw = store.getString(entry.blobKey)
+            val raw = strictGetString(entry.blobKey)
                 ?: throw FileNotFoundException("Missing blob for file: $file")
             decodeBlob(raw, file)
         } ?: ByteArray(0)

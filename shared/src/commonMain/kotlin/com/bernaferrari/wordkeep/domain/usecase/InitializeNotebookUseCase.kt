@@ -16,7 +16,6 @@ class InitializeNotebookUseCase(
     private val notebookPaths: NotebookPaths,
 ) {
     suspend operator fun invoke(isExternal: Boolean, internalFilesDir: String) {
-        settingsRepository.setExternalStorageEnabled(isExternal)
 
         val notebookDir = if (isExternal) {
             notebookPaths.shared
@@ -29,14 +28,17 @@ class InitializeNotebookUseCase(
                 else -> "$trimmedInternal/Notebook"
             }
         }
-        val todoPath = "$notebookDir/todo.txt"
-        val quicknotePath = "$notebookDir/quicknote.md"
+        val todoPath = (notebookDir.toPath() / "todo.txt").toString()
+        val quicknotePath = (notebookDir.toPath() / "quicknote.md").toString()
 
+        // Disk setup must complete before ANY settings persist — including the storage
+        // flag itself: a partial failure leaves settings untouched so onboarding retries.
+        initializeDefaultFiles(notebookDir.toPath(), todoPath, quicknotePath)
+
+        settingsRepository.setExternalStorageEnabled(isExternal)
         settingsRepository.setNotebookDirectory(notebookDir)
         settingsRepository.setTodoFilePath(todoPath)
         settingsRepository.setQuickNoteFilePath(quicknotePath)
-
-        initializeDefaultFiles(notebookDir.toPath(), todoPath, quicknotePath)
     }
 
     private suspend fun initializeDefaultFiles(
@@ -49,11 +51,16 @@ class InitializeNotebookUseCase(
         if (fileRepository.getFileInfo(notebookDir) == null) {
             fileRepository.createDirectory(notebookParent, notebookDir.name)
         }
+        if (!fileRepository.isDirectory(notebookDir)) {
+            throw okio.IOException("Notebook directory unavailable: $notebookDir")
+        }
 
         val todoName = todoPath.toPath().name
         val quickName = quicknotePath.toPath().name
-        val todoExisting = fileRepository.getFileInfo(notebookDir / todoName)
-        val quickExisting = fileRepository.getFileInfo(notebookDir / quickName)
+        val todoTarget = notebookDir / todoName
+        val quickTarget = notebookDir / quickName
+        val todoExisting = fileRepository.getFileInfo(todoTarget)
+        val quickExisting = fileRepository.getFileInfo(quickTarget)
 
         // Only seed defaults once — re-running after refresh must not clobber user notes.
         val todoFilePath = todoExisting?.path ?: fileRepository.createFileWithContent(
@@ -68,13 +75,21 @@ class InitializeNotebookUseCase(
             DEFAULT_QUICKNOTE_CONTENT,
         )
 
+        // The exact seed paths must exist as regular files before settings persist.
+        if (todoFilePath == null || todoFilePath != todoTarget || !fileRepository.isFile(todoTarget)) {
+            throw okio.IOException("Failed to initialize $todoTarget")
+        }
+        if (quicknoteFilePath == null || quicknoteFilePath != quickTarget || !fileRepository.isFile(quickTarget)) {
+            throw okio.IOException("Failed to initialize $quickTarget")
+        }
+
         // Only favorite newly created files — re-running must not re-favorite files
         // the user explicitly unfavorited.
         if (todoExisting == null) {
-            todoFilePath?.toString()?.let { favoritesRepository.addFavorite(it) }
+            favoritesRepository.addFavorite(todoFilePath.toString())
         }
         if (quickExisting == null) {
-            quicknoteFilePath?.toString()?.let { favoritesRepository.addFavorite(it) }
+            favoritesRepository.addFavorite(quicknoteFilePath.toString())
         }
     }
 

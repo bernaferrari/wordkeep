@@ -2,6 +2,8 @@ package com.bernaferrari.wordkeep.data.local.db
 
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -81,6 +83,30 @@ class NoteMetadataRepositoryJvmTest {
 
             val moved = assertNotNull(repository.getNoteByPath("/notes/renamed.md"))
             assertEquals("My Custom Title", moved.title)
+        }
+    }
+
+    @Test
+    fun concurrentFirstWrites_preservePinColorArchiveLabelsAndContent() = runTest {
+        withRepository { repository ->
+            val path = "/notes/raced.md"
+            // Race first writes that each read-modify-write the same not-yet-existing row.
+            coroutineScope {
+                listOf(
+                    async { repository.togglePinned(path, nowMillis = 100) },
+                    async { repository.setColor(path, 7) },
+                    async { repository.setArchived(path, true) },
+                    async { repository.setLabelsForPath(path, listOf("work", "urgent")) },
+                    async { repository.upsertFromContent(path, "# Raced\n\nbody", nowMillis = 100) },
+                ).forEach { it.await() }
+            }
+
+            val note = assertNotNull(repository.getNoteByPath(path))
+            assertTrue(note.pinned, "pin must survive concurrent first writes")
+            assertEquals(7, note.color, "color must survive concurrent first writes")
+            assertTrue(note.isArchived, "archive must survive concurrent first writes")
+            assertEquals(listOf("urgent", "work"), note.labels.map { it.name }.sorted(),
+                "labels must survive concurrent first writes")
         }
     }
 

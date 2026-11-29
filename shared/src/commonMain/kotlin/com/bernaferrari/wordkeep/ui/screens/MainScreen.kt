@@ -289,7 +289,7 @@ fun MainScreen(
                     sourceBounds = sourceBounds,
                     expansion = { expansion.value },
                     openKeyboardOnStart = retainedNoteDialogAutoKeyboard,
-                    sessionId = retainedNoteDialogSessionId,
+                    sessionId = retainedNoteDialogSessionId.toString(),
                     onDismiss = {
                         noteDialogPath = null
                         noteDialogAutoKeyboard = false

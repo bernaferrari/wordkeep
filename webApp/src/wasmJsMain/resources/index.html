@@ -69,6 +69,11 @@
         @keyframes spin {
             to { transform: rotate(360deg); }
         }
+        @media (prefers-reduced-motion: reduce) {
+            .spinner {
+                animation: none;
+            }
+        }
         .label {
             margin: 0;
             font-size: 0.95rem;

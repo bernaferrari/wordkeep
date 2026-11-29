@@ -6,6 +6,7 @@ import com.bernaferrari.wordkeep.test.InMemoryNoteMetadataRepository
 import com.bernaferrari.wordkeep.test.InMemorySettingsRepository
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertNotNull
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -258,6 +259,124 @@ class KeyValueFileSystemTest {
     }
 
     @Test
+    fun corruptIndexIsNeverOverwrittenByMutation() {
+        val store = MemoryKeyValueStore()
+        createFileSystem(store) // seeds a valid index
+        store.setRaw(INDEX_KEY, "!!!not-json!!!")
+        val fs = createFileSystem(store)
+        fs.invalidateCache()
+
+        assertFailsWith<IOException> {
+            fs.write("/Notebook/note.md".toPath()) { writeUtf8("data") }
+        }
+        assertEquals("!!!not-json!!!", store.getString(INDEX_KEY), "corrupt index must never be overwritten")
+    }
+
+    @Test
+    fun unreadableIndexMutationThrowsIOExceptionNotSilentFallback() {
+        val store = MemoryKeyValueStore()
+        val fs = createFileSystem(store)
+        fs.writeText("/Notebook/note.md".toPath(), "precious")
+        store.failingReadKeys += INDEX_KEY
+        fs.invalidateCache()
+
+        assertFailsWith<IOException> {
+            fs.writeText("/Notebook/other.md".toPath(), "data")
+        }
+        store.failingReadKeys.clear()
+        fs.invalidateCache()
+        assertEquals("precious", fs.readText("/Notebook/note.md".toPath()), "existing bytes must survive")
+    }
+
+    @Test
+    fun malformedLegacySnapshotFailsBootInsteadOfEmptyInitialization() {
+        val store = MemoryKeyValueStore()
+        store.setRaw(LEGACY_V1_KEY, "{not valid json")
+
+        val fs = createFileSystem(store)
+        // Mutations must fail rather than initialize empty storage over the corrupt legacy data.
+        assertFailsWith<IOException> {
+            fs.writeText("/Notebook/note.md".toPath(), "data")
+        }
+        assertEquals("{not valid json", store.getString(LEGACY_V1_KEY), "corrupt legacy must be preserved")
+    }
+
+    @Test
+    fun failedMigrationLeavesLegacyIntactAndRetrySucceeds() {
+        val store = MemoryKeyValueStore()
+        store.setRaw(
+            LEGACY_V1_KEY,
+            """{"directories":["/Notebook"],"files":{"/Notebook/note.md":[104,105]}}""",
+        )
+        // Sabotage blob writes so the first migration attempt fails mid-way.
+        val originalStore = store
+        val saboteur = object : KeyValueStore {
+            var blobWritesSeen = 0
+            override fun getString(key: String): String? = originalStore.getString(key)
+            override fun setString(key: String, value: String) {
+                if (key.startsWith(BLOB_KEY_PREFIX) && blobWritesSeen == 0) {
+                    blobWritesSeen++
+                    throw IllegalStateException("Simulated migration write failure")
+                }
+                originalStore.setString(key, value)
+            }
+            override fun remove(key: String) = originalStore.remove(key)
+        }
+
+        // Boot never throws (in-memory fallback); the failed migration must leave the legacy
+        // snapshot intact and roll back any uncommitted blobs.
+        val fs = createFileSystem(saboteur)
+        assertTrue(store.getString(LEGACY_V1_KEY) != null, "legacy snapshot must survive a failed migration")
+        assertTrue(store.blobKeys().isEmpty(), "uncommitted migration blobs must be rolled back")
+
+        // The first mutation retries the boot/migration under lock — with the saboteur no
+        // longer failing, migration completes instead of losing data.
+        fs.writeText("/Notebook/new.md".toPath(), "new data")
+        assertEquals("hi", fs.readText("/Notebook/note.md".toPath()), "migrated legacy bytes must survive")
+        assertEquals("new data", fs.readText("/Notebook/new.md".toPath()))
+        assertEquals(null, store.getString(LEGACY_V1_KEY), "legacy key removed after commit")
+    }
+
+    @Test
+    fun foreignUnexpiredLockBlocksMutationAndIsLeftUntouched() {
+        val store = MemoryKeyValueStore()
+        val first = createFileSystem(store)
+        first.writeText("/Notebook/note.md".toPath(), "v1")
+
+        // Simulate another tab holding the lease far into the future.
+        store.setRaw(LOCK_KEY, """{"owner":"other-tab","expiresAtMillis":999999999999}""")
+
+        assertFailsWith<IOException> {
+            first.writeText("/Notebook/note.md".toPath(), "v2")
+        }
+        assertEquals(
+            """{"owner":"other-tab","expiresAtMillis":999999999999}""",
+            store.getString(LOCK_KEY),
+            "foreign lock record must not be clobbered",
+        )
+        assertEquals("v1", first.readText("/Notebook/note.md".toPath()), "content must be unchanged")
+    }
+
+    @Test
+    fun blobCleanupFailureAfterCommitNeverDeletesNewBytes() {
+        val store = MemoryKeyValueStore()
+        val fs = createFileSystem(store)
+        val path = "/Notebook/note.md".toPath()
+        fs.writeText(path, "v1")
+        val oldBlob = store.blobKeys().single()
+
+        // Make removal of the OLD blob fail — the new committed blob must still survive intact.
+        store.failingRemoveKeys += oldBlob
+        fs.writeText(path, "v2 exactly")
+
+        assertEquals("v2 exactly", fs.readText(path), "new committed bytes must be readable")
+
+        // Reopen through a fresh instance and verify the exact same bytes.
+        val reopened = createFileSystem(store)
+        assertEquals("v2 exactly", reopened.readText(path))
+    }
+
+    @Test
     fun corruptBase64Blob_throwsIOExceptionNotIllegalArgument() {
         val store = MemoryKeyValueStore()
         val fs = createFileSystem(store)
@@ -273,7 +392,7 @@ class KeyValueFileSystemTest {
         }
     }
 
-    private fun createFileSystem(store: MemoryKeyValueStore): FileSystem =
+    private fun createFileSystem(store: KeyValueStore): KeyValueFileSystem =
         KeyValueFileSystem(store = store, clock = { 1_000L })
 
     private fun documentRepository(fileSystem: FileSystem): DocumentRepository =
@@ -289,6 +408,53 @@ class KeyValueFileSystemTest {
     }
 
     private fun FileSystem.readText(path: Path): String = read(path) { readUtf8() }
+    @Test
+    fun blankOrWrongShapeIndexIsNeverOverwrittenByBoot() {
+        val store = MemoryKeyValueStore()
+        // Wrong-shape v2 payload: valid JSON object, missing required index keys.
+        store.setString("markor.web.fs.v2.index", "{}")
+        val fs = KeyValueFileSystem(store)
+
+        val readResult = runCatching { fs.metadataAuthoritative("/Notebook".toPath()) }
+
+        assertTrue(readResult.isFailure, "wrong-shape index must fail authoritative reads")
+        assertEquals("{}", store.getString("markor.web.fs.v2.index"),
+            "a corrupted index must never be overwritten by boot")
+
+        // Blank payload is corruption too, not absence.
+        store.setString("markor.web.fs.v2.index", "")
+        val fs2 = KeyValueFileSystem(store)
+        val blankRead = runCatching { fs2.metadataAuthoritative("/Notebook".toPath()) }
+        assertTrue(blankRead.isFailure, "blank index must fail authoritative reads")
+        assertEquals("", store.getString("markor.web.fs.v2.index"), "blank index must survive untouched")
+    }
+
+    @Test
+    fun authoritativeMetadataFailsOnUnreadableIndexInsteadOfConfirmingAbsent() {
+        val store = MemoryKeyValueStore()
+        store.setString("markor.web.fs.v2.index", "not json at all")
+        val fs = KeyValueFileSystem(store)
+
+        val result = runCatching { fs.metadataAuthoritative("/Notebook/note.md".toPath()) }
+
+        assertTrue(result.isFailure,
+            "destructive decisions must see a failure, never a confirmed-absent answer")
+    }
+
+    @Test
+    fun validIndexStillReadsAndWritesNormally() {
+        val store = MemoryKeyValueStore()
+        val fs = KeyValueFileSystem(store)
+        fs.createDirectories("/Notebook".toPath())
+        fs.write("/Notebook/note.md".toPath()) { writeUtf8("content") }
+
+        val metadata = fs.metadataAuthoritative("/Notebook/note.md".toPath())
+
+        assertNotNull(metadata)
+        assertTrue(metadata.isRegularFile)
+        assertEquals("content", fs.read("/Notebook/note.md".toPath()) { readUtf8() })
+    }
+
 }
 
 private class RestrictedStorageException : Exception("Simulated restricted storage")
@@ -299,20 +465,24 @@ private class MemoryKeyValueStore : KeyValueStore {
     private val writes = mutableMapOf<String, Int>()
     var failWrites = false
     var failReads = false
+    val failingReadKeys = mutableSetOf<String>()
+    val failingWriteKeys = mutableSetOf<String>()
+    val failingRemoveKeys = mutableSetOf<String>()
 
     override fun getString(key: String): String? {
-        if (failReads) throw RestrictedStorageException()
+        if (failReads || key in failingReadKeys) throw RestrictedStorageException()
         reads[key] = (reads[key] ?: 0) + 1
         return values[key]
     }
 
     override fun setString(key: String, value: String) {
-        if (failWrites) throw IllegalStateException("Simulated storage quota failure")
+        if (failWrites || key in failingWriteKeys) throw IllegalStateException("Simulated storage quota failure")
         writes[key] = (writes[key] ?: 0) + 1
         values[key] = value
     }
 
     override fun remove(key: String) {
+        if (key in failingRemoveKeys) throw IllegalStateException("Simulated remove failure")
         values.remove(key)
     }
 
@@ -329,4 +499,6 @@ private class MemoryKeyValueStore : KeyValueStore {
     fun writeCount(key: String): Int = writes[key] ?: 0
 
     fun blobKeys(): Set<String> = values.keys.filter { it.startsWith(BLOB_KEY_PREFIX) }.toSet()
+
+
 }

@@ -26,6 +26,7 @@
     <string name="private">Private</string>
     <string name="shared">Shared</string>
     <string name="notebook_directory">Notebook Directory</string>
+    <string name="saved_to_recovery_copy">Original note missing — edits saved to recovery copy %1$s</string>
     <string name="saved">Saved</string>
     <string name="document_created">Document created</string>
     <string name="failed_to_rename">Failed to rename</string>
@@ -139,6 +140,12 @@
     <string name="no_matches">No matches</string>
     <string name="create_note_to_start_searching">Create a note to start searching</string>
     <string name="try_different_search_term">Try a different search term</string>
+    <string name="searching_notes">Searching notes…</string>
+    <string name="couldnt_search_notebook">Couldn’t search this notebook.</string>
+    <string name="check_notebook_location">Check the notebook location and try again.</string>
+    <string name="try_again">Try again</string>
+    <string name="some_notes_couldnt_be_read">Some notes couldn’t be read.</string>
+    <string name="results_may_be_missing">Results may be missing.</string>
     <string name="welcome_to_markor">Welcome to Wordkeep</string>
     <string name="intro_description">Create notes in seconds and keep everything auto-saved while you focus on writing.</string>
     <string name="select_storage_location">Select where you want to keep your notes.</string>
@@ -305,4 +312,5 @@
     <string name="conflict_load_external">Load external</string>
     <string name="conflict_overwrite">Overwrite</string>
     <string name="saved_metadata_pending">Saved note (index will sync shortly)</string>
+    <string name="storage_setup_failed">Couldn’t set up notebook storage. Check the location and try again.</string>
 </resources>

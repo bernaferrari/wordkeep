@@ -51,6 +51,63 @@ class InitializeNotebookUseCaseTest {
     }
 
     @Test
+    fun blockedRootPreservesSettingsAndRetrySucceeds() = runTest {
+        // Sentinel initial settings prove nothing was persisted when disk setup fails.
+        val fs = FakeFileSystem()
+        val settings = InMemorySettingsRepository(
+            notebookDirectory = "/sentinel",
+            quickNoteFilePath = "/sentinel/quicknote.md",
+            todoFilePath = "/sentinel/todo.txt",
+        )
+        val favorites = InMemoryFavoritesRepository()
+        val files = FileRepository.createForTesting(settingsRepository = settings, fileSystem = fs)
+        val useCase = InitializeNotebookUseCase(settings, files, favorites, NotebookPaths(private = "/Notebook", shared = "/shared"))
+        // A regular file blocking the notebook root genuinely cannot become a directory.
+        fs.write("/Notebook".toPath()) { writeUtf8("blocker") }
+
+        val failed = runCatching { useCase(isExternal = false, internalFilesDir = "/Notebook") }
+
+        assertTrue(failed.isFailure, "initialization must fail when the root cannot be created")
+        assertEquals("/sentinel", settings.getNotebookDirectory.first(),
+            "no settings may persist when disk setup fails")
+        assertEquals("/sentinel/todo.txt", settings.getTodoFilePath.first())
+        assertEquals("/sentinel/quicknote.md", settings.getQuickNoteFilePath.first())
+
+        // Clearing the blocker and retrying must complete the full initialization.
+        fs.delete("/Notebook".toPath())
+        useCase(isExternal = false, internalFilesDir = "/Notebook")
+
+        assertEquals("/Notebook", settings.getNotebookDirectory.first())
+        assertTrue(fs.exists("/Notebook/todo.txt".toPath()))
+        assertTrue(fs.exists("/Notebook/quicknote.md".toPath()))
+    }
+
+    @Test
+    fun blockedSharedTargetPreservesExternalFlagAndPaths() = runTest {
+        val fs = FakeFileSystem()
+        val settings = InMemorySettingsRepository(
+            notebookDirectory = "/sentinel",
+            quickNoteFilePath = "/sentinel/quicknote.md",
+            todoFilePath = "/sentinel/todo.txt",
+        )
+        val favorites = InMemoryFavoritesRepository()
+        val files = FileRepository.createForTesting(settingsRepository = settings, fileSystem = fs)
+        val useCase = InitializeNotebookUseCase(settings, files, favorites, NotebookPaths(private = "/Notebook", shared = "/shared"))
+        assertFalse(settings.isExternalStorageEnabled.first())
+        // Shared target blocked by a regular file.
+        fs.write("/shared".toPath()) { writeUtf8("blocker") }
+
+        val failed = runCatching { useCase(isExternal = true, internalFilesDir = "/app/files") }
+
+        assertTrue(failed.isFailure, "blocked shared target must fail initialization")
+        assertFalse(settings.isExternalStorageEnabled.first(),
+            "the external flag must not persist when disk setup fails")
+        assertEquals("/sentinel", settings.getNotebookDirectory.first())
+        assertEquals("/sentinel/todo.txt", settings.getTodoFilePath.first())
+        assertEquals("/sentinel/quicknote.md", settings.getQuickNoteFilePath.first())
+    }
+
+    @Test
     fun rerunDoesNotOverwriteOrRefavoriteExistingFiles() = runTest {
         val fixture = fixture(NotebookPaths(private = "/Notebook", shared = "/shared"))
         fixture.useCase(isExternal = false, internalFilesDir = "/Notebook")

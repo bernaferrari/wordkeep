@@ -135,6 +135,7 @@ import markor.shared.generated.resources.restore
 import markor.shared.generated.resources.trash_is_empty
 import markor.shared.generated.resources.trash_is_empty_description
 import okio.FileSystem
+import okio.Path
 import okio.Path.Companion.toPath
 import com.bernaferrari.wordkeep.util.platformFileSystem
 import org.jetbrains.compose.resources.stringResource
@@ -184,31 +185,42 @@ fun FileBrowserContent(
 
     // Asset manager - loaded async to avoid blocking
     val assetManager: IAssetRepository = koinInject()
-    var hasAssets by remember { mutableStateOf(false) }
-    var fileContent by remember { mutableStateOf("") }
+    // Both the assets flag and the content belong to exactly one path — a stale result
+    // for a different file must never drive destructive or sharing UI.
+    var hasAssetsForPath by remember { mutableStateOf<Pair<Path, Boolean>?>(null) }
+    // Null content means the read failed, in which case the (destructive) asset manager
+    // must stay unavailable while non-destructive actions like sharing remain usable.
+    var loadedContent by remember { mutableStateOf<Pair<Path, String?>?>(null) }
 
     // Load file content and check for assets async
     LaunchedEffect(selectedFileForAction) {
         if (selectedFileForAction != null && !selectedFileForAction!!.isDirectory) {
             val path = selectedFileForAction!!.path
             val (assetsPresent, content) = withContext(Dispatchers.Default) {
-                val assets = assetManager.hasAssetsFolder(path)
+                val assets = try {
+                    assetManager.hasAssetsFolder(path)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    false
+                }
                 val text = try {
                     platformFileSystem.read(path) { readUtf8() }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    ""
+                    null
                 }
                 assets to text
             }
-            hasAssets = assetsPresent
-            fileContent = content
+            hasAssetsForPath = path to assetsPresent
+            loadedContent = path to content
         } else {
-            hasAssets = false
-            fileContent = ""
+            hasAssetsForPath = null
+            loadedContent = null
         }
     }
+    val hasAssets = hasAssetsForPath?.takeIf { it.first == selectedFileForAction?.path }?.second == true
 
     if (showCreateFolderDialog) {
         CreateFolderDialog(
@@ -312,9 +324,13 @@ fun FileBrowserContent(
                 showFileActionSheet = false
                 showLabelsDialog = true
             },
-            onManageAssets = {
-                showFileActionSheet = false
-                showAssetManager = true
+            onManageAssets = if (loadedContent?.first == actionFile.path && loadedContent?.second != null) {
+                {
+                    showFileActionSheet = false
+                    showAssetManager = true
+                }
+            } else {
+                null
             }
         )
     }
@@ -342,11 +358,14 @@ fun FileBrowserContent(
         )
     }
 
-    // Asset Manager Sheet - uses pre-loaded fileContent
-    if (showAssetManager && selectedFileForAction != null) {
+    // Asset Manager Sheet - only with content successfully read for THIS file;
+    // a failed or stale read must never drive destructive asset classification.
+    val sheetFile = selectedFileForAction
+    val sheetContent = loadedContent?.takeIf { it.first == sheetFile?.path }?.second
+    if (showAssetManager && sheetFile != null && sheetContent != null) {
         AssetManagerSheet(
-            filePath = selectedFileForAction!!.path,
-            content = fileContent,
+            filePath = sheetFile.path,
+            content = sheetContent,
             assetManager = assetManager,
             onDismiss = {
                 showAssetManager = false

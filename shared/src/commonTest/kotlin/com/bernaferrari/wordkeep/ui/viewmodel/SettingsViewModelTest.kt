@@ -16,6 +16,7 @@ import okio.fakefilesystem.FakeFileSystem
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModelTest {
@@ -167,5 +168,34 @@ class SettingsViewModelTest {
         awaitCondition { settings.getTodoFilePath.first() == "/shared/Markor/todo.txt" }
         assertEquals("/shared/Markor/todo.txt", settings.getTodoFilePath.first())
         assertEquals("/shared/Markor/quicknote.md", settings.getQuickNoteFilePath.first())
+    }
+
+    @Test
+    fun rapidThemeModeAndPaletteUpdatesDoNotSplitConfig() = runTest(dispatcher) {
+        val fs = FakeFileSystem()
+        val settings = InMemorySettingsRepository()
+        val files = FileRepository.createForTesting(settingsRepository = settings, fileSystem = fs)
+        val viewModel = SettingsViewModel(
+            settingsRepository = settings,
+            fileRepository = files,
+            sharedNotebookPath = "/shared/Markor",
+            privateNotebookPath = "/private/Notebook",
+        )
+
+        // Fire all four updates without letting any finish — serialization must keep
+        // every read-modify-write operating on the latest persisted theme.
+        viewModel.setThemeMode(ThemeModeOption.DARK)
+        viewModel.setThemePalette(ThemePaletteOption.RED)
+        viewModel.setThemeMode(ThemeModeOption.LIGHT)
+        viewModel.setThemePalette(ThemePaletteOption.BLUE)
+        pumpRealTime()
+        advanceUntilIdle()
+        pumpRealTime()
+
+        val theme = settings.getAppTheme.first()
+        val tokens = theme.split(" ").filter { it.isNotBlank() }
+        assertEquals(2, tokens.size, "theme selection must always store palette+mode as a pair: $theme")
+        assertTrue("blue" in theme.lowercase(), "final palette must win: $theme")
+        assertTrue("light" in theme.lowercase(), "final mode must win: $theme")
     }
 }

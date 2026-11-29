@@ -36,12 +36,10 @@ private fun triggerBrowserDownload(fileName: String, base64Content: String, mime
 @Single(binds = [ShareService::class])
 class WasmShareService : ShareService {
     override fun shareFile(path: Path, title: String?) {
-        try {
-            if (!platformFileSystem.exists(path)) return
-            val bytes = platformFileSystem.read(path) { readByteArray() }
-            shareFile(path.name, bytes, title, mimeTypeFor(path.name))
-        } catch (_: Exception) {
-        }
+        // Direct read and forward — failures propagate to the share dialog instead of
+        // being silently swallowed.
+        val bytes = platformFileSystem.read(path) { readByteArray() }
+        shareFile(path.name, bytes, title, mimeTypeFor(path.name))
     }
 
     override fun shareFile(fileName: String, content: ByteArray, title: String?, mimeType: String) {
@@ -62,17 +60,10 @@ class WasmShareService : ShareService {
     }
 
     override fun shareMarkdownWithAssets(markdownPath: Path, assetsFolderPath: Path, title: String?) {
-        try {
-            val zipBytes = ZipWriter(outputPath = null, fileSystem = platformFileSystem).apply {
-                addFile(markdownPath.name, markdownPath)
-                if (platformFileSystem.exists(assetsFolderPath)) {
-                    addDirectory(assetsFolderPath.name, assetsFolderPath)
-                }
-            }.toByteArray()
-            shareFile(zipArchiveNameFor(markdownPath.name), zipBytes, title, "application/zip")
-        } catch (_: Exception) {
-            shareFile(markdownPath, title)
-        }
+        // Strict: failures propagate to the share dialog rather than silently degrading
+        // the export to the bare markdown file.
+        val zipBytes = com.bernaferrari.wordkeep.util.noteArchiveBytes(markdownPath, assetsFolderPath, platformFileSystem)
+        shareFile(zipArchiveNameFor(markdownPath.name), zipBytes, title, "application/zip")
     }
 
     private fun mimeTypeFor(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {

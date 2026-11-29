@@ -73,7 +73,7 @@ class FileRepositoryTest {
         assertNotNull(firstTrash)
         assertNotNull(secondTrash)
 
-        assertTrue(fixture.files.deleteFile(firstTrash))
+        assertTrue(fixture.files.deleteTrashEntry(firstTrash))
         assertFalse(fixture.fs.exists(firstTrash))
         assertTrue(fixture.fs.exists(secondTrash))
 
@@ -118,6 +118,109 @@ class FileRepositoryTest {
         assertEquals(".._renamed.md", renamed.name)
         assertFalse(fixture.fs.exists("/renamed.md".toPath()))
         assertTrue(fixture.fs.exists(renamed))
+    }
+
+    @Test
+    fun deleteTrashEntry_neverDeletesLiveFileOrFolder() = runTest {
+        val fixture = fileFixture()
+        val liveFile = fixture.write("live.md", "live content")
+        val folder = "/Notebook/folder".toPath()
+        fixture.fs.createDirectories(folder)
+        fixture.fs.write(folder / "nested.md") { writeUtf8("nested") }
+
+        assertFalse(fixture.files.deleteTrashEntry(liveFile), "live file must not be deletable")
+        assertFalse(fixture.files.deleteTrashEntry(folder), "live folder must not be deletable")
+        assertEquals("live content", fixture.read(liveFile))
+        assertEquals("nested", fixture.read(folder / "nested.md"))
+        // The trash root itself is not an entry either.
+        assertFalse(fixture.files.deleteTrashEntry(fixture.files.getTrashPath()))
+    }
+
+    @Test
+    fun deleteTrashEntry_refusesMalformedOrMultiItemWrapper() = runTest {
+        val fixture = fileFixture()
+        val victim = fixture.write("victim.md", "victim")
+        val trashed = fixture.files.moveToTrash(victim)
+        assertNotNull(trashed)
+        val entry = trashed.parent!!.parent!!
+
+        // Multi-item wrapper: sneaking a sibling into the entry must block deletion of the entry.
+        fixture.fs.write(entry / "item" / "sibling.md") { writeUtf8("sibling") }
+        assertFalse(fixture.files.deleteTrashEntry(trashed), "multi-item wrapper must not be wiped")
+        assertEquals("sibling", fixture.read(entry / "item" / "sibling.md"))
+        assertEquals("victim", fixture.read(trashed))
+
+        // Malformed wrapper: missing original-path recording must block deletion.
+        fixture.fs.delete(entry / "item" / "sibling.md")
+        fixture.fs.delete(entry / "original-path")
+        assertFalse(fixture.files.deleteTrashEntry(trashed), "malformed wrapper must not be deletable")
+        assertEquals("victim", fixture.read(trashed))
+    }
+
+    @Test
+    fun restoreFromTrash_rejectsTraversalAndTrashOriginals() = runTest {
+        val fixture = fileFixture()
+        val victim = fixture.write("victim.md", "victim")
+        val trashed = fixture.files.moveToTrash(victim)
+        assertNotNull(trashed)
+        val entry = trashed.parent!!.parent!!
+
+        // Rewrite the recording with a traversal path.
+        fixture.fs.write(entry / "original-path") { writeUtf8("/Notebook/../escape/victim.md") }
+        assertEquals(null, fixture.files.restoreFromTrash(trashed), "traversal original must be rejected")
+        assertEquals("victim", fixture.read(trashed), "item must stay in trash")
+
+        // Rewrite the recording with a target inside the trash itself.
+        fixture.fs.write(entry / "original-path") { writeUtf8("/Notebook/.trash/other/victim.md") }
+        assertEquals(null, fixture.files.restoreFromTrash(trashed), "trash-internal original must be rejected")
+        assertEquals("victim", fixture.read(trashed))
+
+        // Relative original is rejected as well.
+        fixture.fs.write(entry / "original-path") { writeUtf8("Notebook/victim.md") }
+        assertEquals(null, fixture.files.restoreFromTrash(trashed), "relative original must be rejected")
+    }
+
+    @Test
+    fun restoreFromTrash_refusesMultiItemWrapperAndPreservesSiblings() = runTest {
+        val fixture = fileFixture()
+        val victim = fixture.write("victim.md", "victim")
+        val trashed = fixture.files.moveToTrash(victim)
+        assertNotNull(trashed)
+        val entry = trashed.parent!!.parent!!
+        fixture.fs.write(entry / "item" / "sibling.md") { writeUtf8("sibling") }
+
+        assertEquals(null, fixture.files.restoreFromTrash(trashed), "multi-item wrapper must not be restored destructively")
+        assertEquals("victim", fixture.read(trashed))
+        assertEquals("sibling", fixture.read(entry / "item" / "sibling.md"))
+    }
+
+    @Test
+    fun moveToTrash_rejectsRootNotebookAndTrashAncestors() = runTest {
+        val fixture = fileFixture()
+
+        assertEquals(null, fixture.files.moveToTrash("/".toPath()), "filesystem root must not be trashable")
+        assertEquals(null, fixture.files.moveToTrash("/Notebook".toPath()), "notebook root must not be trashable")
+        assertEquals(null, fixture.files.moveToTrash(fixture.files.getTrashPath()), "trash root must not be trashable")
+        assertTrue(fixture.fs.exists("/Notebook".toPath()), "notebook must survive")
+    }
+
+    @Test
+    fun copyAndMove_failOnExistingDestinationAndSelf() = runTest {
+        val fixture = fileFixture()
+        val source = fixture.write("source.md", "source bytes")
+        val existing = fixture.write("existing.md", "existing bytes")
+
+        assertFalse(fixture.files.copyFile(source, existing), "copy onto existing must fail")
+        assertFalse(fixture.files.moveFile(source, existing), "move onto existing must fail")
+        assertFalse(fixture.files.copyFile(source, source), "self-copy must fail")
+        assertFalse(fixture.files.moveFile(source, source), "self-move must fail")
+        assertEquals("existing bytes", fixture.read(existing), "destination bytes must be preserved")
+        assertEquals("source bytes", fixture.read(source), "source bytes must be preserved")
+
+        val free = "/Notebook/free.md".toPath()
+        assertTrue(fixture.files.copyFile(source, free), "copy to free destination must succeed")
+        assertEquals("source bytes", fixture.read(free))
+        assertEquals("source bytes", fixture.read(source), "copy must keep the source")
     }
 
     private fun fileFixture(): FileFixture {
@@ -182,4 +285,35 @@ class FileRepositoryTest {
         assertNotNull(info)
         assertEquals("", info.extension)
     }
+
+    @Test
+    fun copyFile_missingSourceCreatesNoDestination() = runTest {
+        val fixture = fileFixture()
+        val source = "/Notebook/ghost.md".toPath()
+        val destination = "/Notebook/copy.md".toPath()
+
+        val result = fixture.files.copyFile(source, destination)
+
+        assertFalse(result, "copying a missing source must fail")
+        assertFalse(fixture.fs.exists(destination), "no empty destination may appear")
+    }
+
+    @Test
+    fun deleteTrashEntry_malformedWrapperWithExtraSiblingIsRejected() = runTest {
+        val fixture = fileFixture()
+        val path = fixture.write("note.md", "content")
+        val trashed = fixture.files.moveToTrash(path)
+        assertNotNull(trashed)
+        val entry = trashed.parent!!.parent!!  // trash/<uuid>
+        // Crash leftover/attacker file at the wrapper root — anything unverified must
+        // reject destructive cleanup rather than be recursively wiped.
+        fixture.fs.write(entry / "precious.txt") { writeUtf8("do not delete") }
+
+        val result = fixture.files.deleteTrashEntry(trashed)
+
+        assertFalse(result, "malformed wrapper must reject deletion")
+        assertTrue(fixture.fs.exists(entry / "precious.txt"), "unverified sibling must survive")
+        assertTrue(fixture.fs.exists(trashed), "trashed note must survive")
+    }
+
 }

@@ -225,6 +225,27 @@ class DocumentRepository(
         }
     }
 
+    override suspend fun deleteDocumentIfUnchanged(path: Path, expectedContent: String): Boolean =
+        withContext(Dispatchers.Default) {
+            noteFileMutations.withLock {
+                try {
+                    val current = fileSystem.read(path) { readUtf8() }
+                    if (current != expectedContent) return@withLock false
+                    fileSystem.delete(path, mustExist = true)
+                    try {
+                        noteMetadataRepository.deleteByPath(path.toString())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        reconciliationState.markFullScanNeeded()
+                    }
+                    true
+                } catch (e: IOException) {
+                    false
+                }
+            }
+        }
+
     override suspend fun renameDocument(document: Document, newName: String): DocumentRenameResult =
         withContext(Dispatchers.Default) {
             noteFileMutations.withLock {

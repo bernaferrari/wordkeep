@@ -59,13 +59,21 @@ class ImageAssetManager : IAssetRepository {
     /**
      * Create the assets folder if it doesn't exist.
      */
+    // Non-locking helper — must only be called while the caller already holds
+    // noteFileMutations, never acquiring it again (Web Locks are not reentrant).
+    private fun ensureAssetsFolderLocked(filePath: Path): Path {
+        val assetsPath = getAssetsFolderPath(filePath)
+        if (!fileSystem.exists(assetsPath)) {
+            fileSystem.createDirectories(assetsPath)
+        }
+        return assetsPath
+    }
+
     suspend fun ensureAssetsFolder(filePath: Path): Path? = withContext(Dispatchers.Default) {
         try {
-            val assetsPath = getAssetsFolderPath(filePath)
-            if (!fileSystem.exists(assetsPath)) {
-                fileSystem.createDirectories(assetsPath)
+            com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
+                ensureAssetsFolderLocked(filePath)
             }
-            assetsPath
         } catch (e: IOException) {
             null
         }
@@ -84,16 +92,17 @@ class ImageAssetManager : IAssetRepository {
         fileName: String,
     ): String? = withContext(Dispatchers.Default) {
         try {
-            val assetsPath = ensureAssetsFolder(markdownPath) ?: return@withContext null
-
-            val uniqueFileName = imageFileName(fileName)
-            val imagePath = fileSystem.resolveUniquePath(assetsPath, uniqueFileName)
-            fileSystem.write(imagePath) {
-                write(imageData)
+            com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
+                // Folder creation, unique-name resolution and the write must be one
+                // mutation: a concurrent editor must not slip between resolution and write.
+                val assetsPath = ensureAssetsFolderLocked(markdownPath)
+                val uniqueFileName = imageFileName(fileName)
+                val imagePath = fileSystem.resolveUniquePath(assetsPath, uniqueFileName)
+                fileSystem.write(imagePath, mustCreate = true) {
+                    write(imageData)
+                }
+                "./${assetsPath.name}/${imagePath.name}"
             }
-
-            // Return relative path for markdown
-            "./${assetsPath.name}/${imagePath.name}"
         } catch (e: IOException) {
             null
         }
@@ -107,13 +116,13 @@ class ImageAssetManager : IAssetRepository {
         sourceImagePath: Path
     ): String? = withContext(Dispatchers.Default) {
         try {
-            val assetsPath = ensureAssetsFolder(filePath) ?: return@withContext null
-
-            val fileName = imageFileName(sourceImagePath.name)
-            val destPath = fileSystem.resolveUniquePath(assetsPath, fileName)
-            fileSystem.copy(sourceImagePath, destPath)
-
-            "./${assetsPath.name}/${destPath.name}"
+            com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
+                val assetsPath = ensureAssetsFolderLocked(filePath)
+                val fileName = imageFileName(sourceImagePath.name)
+                val destPath = fileSystem.resolveUniquePath(assetsPath, fileName)
+                fileSystem.copy(sourceImagePath, destPath)
+                "./${assetsPath.name}/${destPath.name}"
+            }
         } catch (e: IOException) {
             null
         }
@@ -173,20 +182,95 @@ class ImageAssetManager : IAssetRepository {
     fun extractImageReferences(content: String): Set<String> {
         val references = mutableSetOf<String>()
 
-        // Match ![...](target) — target may be angle-bracketed and/or followed by a title.
-        val markdownImageRegex = """!\[.*?\]\(([^)]+)\)""".toRegex()
+        // Inline images — target may contain escaped parentheses like `img\(1\).png`.
+        val markdownImageRegex = """!\[[^\]]*\]\(((?:\\.|[^()])*)\)""".toRegex()
         markdownImageRegex.findAll(content).forEach { match ->
-            parseMarkdownLinkTarget(match.groupValues[1])?.let { references.add(it) }
+            parseMarkdownLinkTarget(match.groupValues[1])?.let { references.add(unescapeMarkdown(it)) }
         }
 
-        // Match <img src="path">
-        val htmlImageRegex = """<img[^>]+src=["']([^"']+)["']""".toRegex(RegexOption.IGNORE_CASE)
+        // Reference-style definitions and usages: [id]: target + ![alt][id]
+        val definitions = mutableMapOf<String, String>()
+        val definitionRegex = """(?m)^\s{0,3}\[([^\]]+)\]:\s*(\S+)""".toRegex()
+        definitionRegex.findAll(content).forEach { match ->
+            definitions[match.groupValues[1].trim().lowercase()] = match.groupValues[2]
+        }
+        val referenceImageRegex = """!\[[^\]]*\]\[([^\]]*)\]""".toRegex()
+        referenceImageRegex.findAll(content).forEach { match ->
+            definitions[match.groupValues[1].trim().lowercase()]?.let { references.add(unescapeMarkdown(it)) }
+        }
+
+        // Match <img src="path"> with arbitrary whitespace inside the tag.
+        val htmlImageRegex = """<img\s[^>]*src\s*=\s*["']([^"']+)["']""".toRegex(RegexOption.IGNORE_CASE)
         htmlImageRegex.findAll(content).forEach { match ->
             references.add(match.groupValues[1])
         }
 
         return references
     }
+
+    internal fun percentDecode(value: String): String {
+        if ('%' !in value) return value
+        val out = StringBuilder()
+        var i = 0
+        while (i < value.length) {
+            val c = value[i]
+            if (c == '%' && i + 2 < value.length + 1 && i + 2 <= value.length - 1 && value.substring(i + 1, i + 3).toIntOrNull(16) != null) {
+                // Collect the contiguous percent-encoded byte run and decode it as one
+                // sequence — splitting it would corrupt multi-byte UTF-8 characters.
+                val bytes = ArrayList<Byte>()
+                var j = i
+                while (j + 2 < value.length + 1 && j + 2 <= value.length - 1 && value[j] == '%') {
+                    val parsed = value.substring(j + 1, j + 3).toIntOrNull(16)
+                    if (parsed == null) break
+                    bytes.add(parsed.toByte())
+                    j += 3
+                }
+                out.append(runCatching { bytes.toByteArray().decodeToString() }.getOrElse { value.substring(i, j) })
+                i = j
+            } else {
+                // Append untouched pieces as-is — never re-encode single chars, which
+                // would split surrogate pairs.
+                out.append(c)
+                i++
+            }
+        }
+        return out.toString()
+    }
+
+    private fun unescapeMarkdown(target: String): String {
+        if ('\\' !in target) return target
+        val out = StringBuilder()
+        var i = 0
+        while (i < target.length) {
+            if (target[i] == '\\' && i + 1 < target.length) {
+                out.append(target[i + 1])
+                i += 2
+            } else {
+                out.append(target[i])
+                i++
+            }
+        }
+        return out.toString()
+    }
+
+    /**
+     * Conservative exact filename token fallback: the asset filename must appear in the
+     * content delimited by characters outside the filename alphabet, so `img.png` never
+     * matches `my_img.png` or `img.png.bak`.
+     */
+    internal fun containsExactFilenameToken(content: String, fileName: String): Boolean {
+        var index = content.indexOf(fileName)
+        while (index >= 0) {
+            val beforeOk = index == 0 || !isFileNameChar(content[index - 1])
+            val afterIndex = index + fileName.length
+            val afterOk = afterIndex >= content.length || !isFileNameChar(content[afterIndex])
+            if (beforeOk && afterOk) return true
+            index = content.indexOf(fileName, index + 1)
+        }
+        return false
+    }
+
+    private fun isFileNameChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_' || c == '-' || c == '.'
 
     /**
      * Find orphaned images (in assets folder but not referenced in markdown).
@@ -195,60 +279,68 @@ class ImageAssetManager : IAssetRepository {
         withContext(Dispatchers.Default) {
             val allAssets = listAssets(filePath)
             val references = extractImageReferences(content)
+            // Scan surfaces computed once per pass: the raw text plus an unescaped and
+            // percent-decoded copy, so exact-token protection also covers references
+            // written with markdown escapes or percent encoding.
+            val decodedContent = percentDecode(unescapeMarkdown(content))
 
             allAssets.filter { asset ->
                 // Check if this asset is referenced
                 val assetName = asset.name
-                references.none { ref ->
+                val referenced = references.any { ref ->
                     val cleanRef = ref.substringBefore('?').substringBefore('#').trim()
-                    val decodedRef = cleanRef.replace("%20", " ")
+                    val decodedRef = percentDecode(cleanRef)
                     cleanRef == assetName || cleanRef.endsWith("/$assetName") || cleanRef.endsWith("\\$assetName") ||
                         decodedRef == assetName || decodedRef.endsWith("/$assetName") || decodedRef.endsWith("\\$assetName")
                 }
+                // Exact-token fallback catches plain-text mentions legal markdown forms miss.
+                !referenced &&
+                    !containsExactFilenameToken(content, assetName) &&
+                    !containsExactFilenameToken(decodedContent, assetName)
             }
         }
 
     /**
      * Delete a specific asset.
      */
+    // Non-locking delete — caller must already hold noteFileMutations.
+    private fun deleteAssetLocked(assetPath: Path): Boolean = try {
+        fileSystem.delete(assetPath, mustExist = true)
+        true
+    } catch (e: IOException) {
+        false
+    }
+
     override suspend fun deleteAsset(assetPath: Path): Boolean = withContext(Dispatchers.Default) {
-        try {
-            fileSystem.delete(assetPath)
-            true
-        } catch (e: IOException) {
-            false
+        com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
+            deleteAssetLocked(assetPath)
         }
     }
 
-    /**
-     * Delete all orphaned assets.
-     */
-    suspend fun deleteOrphanedAssets(filePath: Path, content: String): Int =
+    override suspend fun deleteUnusedAssets(filePath: Path, selected: Set<Path>): Set<Path> =
         withContext(Dispatchers.Default) {
-            val orphans = findOrphanedAssets(filePath, content)
-            var deleted = 0
-            orphans.forEach { asset ->
-                if (deleteAsset(asset.path)) {
-                    deleted++
+            com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
+                // Re-read the note NOW: references added after the caller's snapshot must
+                // protect their assets. A missing or unreadable note aborts everything —
+                // never fall back to stale text.
+                val fresh = fileSystem.read(filePath) { readUtf8() }
+
+                val assetsDir = getAssetsFolderPath(filePath)
+                val eligible = findOrphanedAssets(filePath, fresh)
+                    .map { it.path }
+                    .filter { it in selected }
+                    // Only regular direct children of this note's assets dir are ever eligible.
+                    .filter { it.parent == assetsDir }
+                    .filter { fileSystem.metadataOrNull(it)?.isRegularFile == true }
+
+                val deleted = mutableSetOf<Path>()
+                eligible.forEach { path ->
+                    if (deleteAssetLocked(path)) deleted += path
                 }
+                deleted.toSet()
             }
-            deleted
         }
 
-    /**
-     * Delete the entire assets folder.
-     */
-    suspend fun deleteAssetsFolder(filePath: Path): Boolean = withContext(Dispatchers.Default) {
-        try {
-            val assetsPath = getAssetsFolderPath(filePath)
-            if (fileSystem.exists(assetsPath)) {
-                fileSystem.deleteRecursively(assetsPath)
-            }
-            true
-        } catch (e: IOException) {
-            false
-        }
-    }
 
     /**
      * Check if the markdown file has images.

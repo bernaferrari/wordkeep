@@ -16,6 +16,39 @@ import okio.Path.Companion.toPath
 
 class IndexNoteMetadataUseCaseTest {
     @Test
+    fun invoke_unavailableRootKeepsAllMetadata() = runTest {
+        val files = FakeFileRepository(rootAvailable = false)
+        val metadata = FakeMetadataRepository(
+            indexed = mutableListOf(),
+            notes = listOf(
+                note("/notes/readme.md", updatedAt = 1),
+                note("/notes/deleted.md", updatedAt = 1),
+            ),
+        )
+        IndexNoteMetadataUseCase(files, metadata, MetadataReconciliationState())("/notes".toPath())
+
+        assertEquals(emptyList(), metadata.deleted, "an unreadable root must never prune metadata")
+        assertEquals(emptyList(), metadata.indexed, "nothing should be indexed against a missing root")
+        assertEquals(emptyList(), files.reads, "no file reads should happen without a confirmed root")
+    }
+
+    @Test
+    fun invoke_availableRootStillPrunesReallyDeletedChild() = runTest {
+        val files = FakeFileRepository()
+        val metadata = FakeMetadataRepository(
+            indexed = mutableListOf(),
+            notes = listOf(
+                note("/notes/readme.md", updatedAt = 0),
+                note("/notes/deleted.md", updatedAt = 1),
+            ),
+        )
+        IndexNoteMetadataUseCase(files, metadata, MetadataReconciliationState())("/notes".toPath())
+
+        assertEquals(listOf("/notes/deleted.md"), metadata.deleted,
+            "a confirmed-deleted child of an available root must still be pruned")
+    }
+
+    @Test
     fun invoke_indexesOnlySupportedExtensions() = runTest {
         val indexed = mutableListOf<String>()
         val useCase = IndexNoteMetadataUseCase(
@@ -88,6 +121,7 @@ class IndexNoteMetadataUseCaseTest {
 
 private class FakeFileRepository(
     private val unreadable: Set<String> = emptySet(),
+    private val rootAvailable: Boolean = true,
 ) : IFileRepository {
     val reads = mutableListOf<String>()
 
@@ -117,7 +151,7 @@ private class FakeFileRepository(
     override suspend fun createFile(parent: Path, name: String): Path? = null
     override suspend fun createFileWithContent(parent: Path, name: String, content: String): Path? = null
     override suspend fun createDirectory(parent: Path, name: String): Path? = null
-    override suspend fun deleteFile(path: Path): Boolean = false
+    override suspend fun deleteTrashEntry(path: Path): Boolean = false
     override suspend fun moveToTrash(path: Path): Path? = null
     override suspend fun restoreFromTrash(path: Path): Path? = null
     override suspend fun emptyTrash(): Boolean = false
@@ -126,7 +160,8 @@ private class FakeFileRepository(
     override suspend fun renameFile(path: Path, newName: String): Path? = null
     override suspend fun copyFile(source: Path, destination: Path): Boolean = false
     override suspend fun moveFile(source: Path, destination: Path): Boolean = false
-    override suspend fun isDirectory(path: Path): Boolean = false
+    override suspend fun isDirectory(path: Path): Boolean = rootAvailable && path == "/notes".toPath()
+    override suspend fun isMissing(path: Path): Boolean = !isFile(path) && !isDirectory(path)
     override suspend fun isFile(path: Path): Boolean = path.name in setOf("readme.md", "todo.txt", "photo.jpg")
 }
 

@@ -45,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.ToggleButton
@@ -62,6 +63,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -78,6 +83,8 @@ import com.bernaferrari.wordkeep.ui.components.rememberAdaptiveLayoutInfo
 import com.bernaferrari.wordkeep.ui.components.rememberHapticHelper
 import com.bernaferrari.wordkeep.ui.components.resolveNoteSurfaceColor
 import com.bernaferrari.wordkeep.ui.viewmodel.FileBrowserViewModel
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.NotebookSearchUiState
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.foldNewlinesForDisplay
 import com.bernaferrari.wordkeep.ui.viewmodel.FileFilterMode
 import com.bernaferrari.wordkeep.ui.viewmodel.MainViewModel
 import markor.shared.generated.resources.Res
@@ -97,7 +104,13 @@ import markor.shared.generated.resources.note_color
 import markor.shared.generated.resources.notebook
 import markor.shared.generated.resources.oldest_first
 import markor.shared.generated.resources.recent_first
+import markor.shared.generated.resources.check_notebook_location
+import markor.shared.generated.resources.couldnt_search_notebook
+import markor.shared.generated.resources.results_may_be_missing
 import markor.shared.generated.resources.search_notes
+import markor.shared.generated.resources.searching_notes
+import markor.shared.generated.resources.some_notes_couldnt_be_read
+import markor.shared.generated.resources.try_again
 import markor.shared.generated.resources.search_notes_label
 import markor.shared.generated.resources.select_all
 import markor.shared.generated.resources.select_file
@@ -116,10 +129,11 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 internal fun SearchScreen(
     query: String,
-    results: List<com.bernaferrari.wordkeep.domain.repository.FileInfo>,
+    state: NotebookSearchUiState,
     /** Note colors by path, so each result keeps the color it has in the notebook. */
     noteColors: Map<String, Int?> = emptyMap(),
     onQueryChange: (String) -> Unit,
+    onRetry: () -> Unit,
     onClose: () -> Unit,
     onOpenNote: (String) -> Unit
 ) {
@@ -141,13 +155,16 @@ internal fun SearchScreen(
                     }
                 },
                 title = {
+                    val searchLabel = stringResource(Res.string.search_notes_label)
                     TextField(
                         value = query,
                         onValueChange = onQueryChange,
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 4.dp)
+                            // The placeholder collapses while typing; the semantic label persists.
+                            .semantics { contentDescription = searchLabel },
                         placeholder = { Text(stringResource(Res.string.search_notes)) },
                         singleLine = true,
                         colors = TextFieldDefaults.colors(
@@ -176,81 +193,136 @@ internal fun SearchScreen(
             )
         }
     ) { paddingValues ->
-        if (results.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues),
-                contentAlignment = Alignment.Center
-            ) {
-                EmptyState(
-                    title = if (query.isBlank()) stringResource(Res.string.no_notes_yet) else stringResource(
-                        Res.string.no_matches
-                    ),
-                    subtitle = if (query.isBlank()) stringResource(Res.string.create_note_to_start_searching) else stringResource(
-                        Res.string.try_different_search_term
-                    ),
-                    icon = MaterialSymbols.Filled.SearchOff
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(
-                    items = results,
-                    key = { it.path.toString() }
-                ) { file ->
-                    val highlight = MaterialTheme.colorScheme.tertiaryContainer
-                    val onHighlight = MaterialTheme.colorScheme.onTertiaryContainer
-                    val title = remember(file.path, query, highlight, onHighlight) {
-                        highlightMatches(
-                            com.bernaferrari.wordkeep.data.local.db.titleFromPath(file.path.toString()),
-                            query,
-                            highlight,
-                            onHighlight,
-                        )
-                    }
-                    val snippets = remember(file.preview, query, highlight, onHighlight) {
-                        searchSnippets(file.preview.orEmpty(), query)
-                            .map { highlightMatches(it, query, highlight, onHighlight) }
-                    }
-                    val noteColor = noteColors[file.path.toString()]
-                    ListItem(
-                        colors = ListItemDefaults.colors(
-                            containerColor = resolveNoteSurfaceColor(noteColor, MaterialTheme.colorScheme)
-                        ),
-                        headlineContent = {
-                            Text(
-                                text = title,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.SemiBold
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues),
+        ) {
+            when (val current = state) {
+                is NotebookSearchUiState.Loading -> {
+                    Text(
+                        text = stringResource(Res.string.searching_notes),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+
+                is NotebookSearchUiState.Failed -> {
+                    EmptyState(
+                        title = stringResource(Res.string.couldnt_search_notebook),
+                        subtitle = stringResource(Res.string.check_notebook_location),
+                        icon = MaterialSymbols.Filled.SearchOff,
+                        actionLabel = stringResource(Res.string.try_again),
+                        onAction = onRetry,
+                    )
+                }
+
+                is NotebookSearchUiState.Ready -> {
+                    val result = current.result
+                    if (result.files.isEmpty()) {
+                        if (result.incomplete) {
+                            // A partial scan with no hits is never labeled "no matches":
+                            // unreadable notes may still hold the needle.
+                            EmptyState(
+                                title = stringResource(Res.string.some_notes_couldnt_be_read),
+                                subtitle = stringResource(Res.string.results_may_be_missing),
+                                icon = MaterialSymbols.Filled.SearchOff,
+                                actionLabel = stringResource(Res.string.try_again),
+                                onAction = onRetry,
                             )
-                        },
-                        supportingContent = {
-                            if (snippets.isNotEmpty()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    snippets.forEach { line ->
-                                        Text(
-                                            text = line,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                        } else {
+                            EmptyState(
+                                title = if (query.isBlank()) stringResource(Res.string.no_notes_yet) else stringResource(
+                                    Res.string.no_matches
+                                ),
+                                subtitle = if (query.isBlank()) stringResource(Res.string.create_note_to_start_searching) else stringResource(
+                                    Res.string.try_different_search_term
+                                ),
+                                icon = MaterialSymbols.Filled.SearchOff
+                            )
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (result.incomplete) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.some_notes_couldnt_be_read),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = onRetry) {
+                                        Text(stringResource(Res.string.try_again))
                                     }
                                 }
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { onOpenNote(file.path.toString()) }
-                    )
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(
+                                    items = result.files,
+                                    key = { it.path.toString() }
+                                ) { file ->
+                                    val highlight = MaterialTheme.colorScheme.tertiaryContainer
+                                    val onHighlight = MaterialTheme.colorScheme.onTertiaryContainer
+                                    val title = remember(file.path, query, highlight, onHighlight) {
+                                        highlightMatches(
+                                            com.bernaferrari.wordkeep.data.local.db.titleFromPath(file.path.toString()),
+                                            query,
+                                            highlight,
+                                            onHighlight,
+                                        )
+                                    }
+                                    val snippets = remember(file.preview, query, highlight, onHighlight) {
+                                        searchSnippets(file.preview.orEmpty(), query)
+                                            .map { highlightMatches(it, query, highlight, onHighlight) }
+                                    }
+                                    val noteColor = noteColors[file.path.toString()]
+                                    ListItem(
+                                        colors = ListItemDefaults.colors(
+                                            containerColor = resolveNoteSurfaceColor(noteColor, MaterialTheme.colorScheme)
+                                        ),
+                                        headlineContent = {
+                                            Text(
+                                                text = title,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        },
+                                        supportingContent = {
+                                            if (snippets.isNotEmpty()) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    snippets.forEach { line ->
+                                                        Text(
+                                                            text = line,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .clickable { onOpenNote(file.path.toString()) }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -273,11 +345,23 @@ internal fun plainSearchLine(line: String): String =
  * markers. With no match in the text (a name-only match, or no query), the first lines instead.
  */
 internal fun searchSnippets(text: String, query: String, maxLines: Int = 2): List<String> {
-    val lines = text.lines().map(::plainSearchLine).filter { it.isNotEmpty() }
-    val needle = query.trim()
-    val matches = if (needle.isEmpty()) emptyList() else lines.filter { it.contains(needle, ignoreCase = true) }
-    if (matches.isEmpty()) return lines.take(maxLines)
-    return matches.take(maxLines).map { aroundMatch(it, needle) }
+    // Keep raw lines even when cleaning erases them entirely (e.g. `***`): a literal
+    // punctuation query must still find them. The nonempty filter applies only to the
+    // cleaned lines used as fallback content.
+    val pairs = text.lines().map { it to plainSearchLine(it) }
+    val cleaned = pairs.map { it.second }.filter { it.isNotEmpty() }
+    val needle = query.trim().foldNewlinesForDisplay()
+    if (needle.isEmpty()) return cleaned.take(maxLines)
+    val matches = pairs.filter { (raw, clean) ->
+        clean.contains(needle, ignoreCase = true) || raw.contains(needle, ignoreCase = true)
+    }
+    if (matches.isEmpty()) return cleaned.take(maxLines)
+    return matches.take(maxLines).map { (raw, clean) ->
+        // When the marker stripping would remove the literal query (e.g. a Markdown syntax
+        // search), display the raw line instead so the highlight still has something to mark.
+        val display = if (clean.contains(needle, ignoreCase = true)) clean else raw.trim()
+        aroundMatch(display, needle)
+    }
 }
 
 /** Starts a long line a few words before the match, so the match stays visible on one line. */
@@ -290,7 +374,7 @@ private fun aroundMatch(line: String, needle: String, lead: Int = 24): String {
 
 /** [text] with every case-insensitive occurrence of [query] marked like a highlighter. */
 internal fun highlightMatches(text: String, query: String, background: Color, foreground: Color): AnnotatedString {
-    val needle = query.trim()
+    val needle = query.trim().foldNewlinesForDisplay()
     return buildAnnotatedString {
         append(text)
         if (needle.isEmpty()) return@buildAnnotatedString

@@ -10,6 +10,7 @@ import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.lifecycle.Lifecycle
@@ -53,6 +54,8 @@ import com.bernaferrari.wordkeep.ui.screens.editor.insertAtStartOfLine
 import com.bernaferrari.wordkeep.ui.screens.editor.wrapSelection
 import com.bernaferrari.wordkeep.ui.viewmodel.EditorViewModel
 import kotlinx.coroutines.launch
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 import okio.Path.Companion.toPath
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -82,7 +85,7 @@ fun EditorScreen(
     onNavigateBack: () -> Unit,
     openKeyboardOnStart: Boolean = false,
     embeddedInDialog: Boolean = false,
-    sessionId: Int = 0,
+    sessionId: String = "",
     onRegisterDismissHandler: ((() -> Unit) -> Unit)? = null,
     viewModel: EditorViewModel = koinViewModel(key = filePath),
     shareService: ShareService = koinInject(),
@@ -96,27 +99,32 @@ fun EditorScreen(
     val scope = rememberCoroutineScope()
     val undoRedo = viewModel.undoRedo
 
-    var isPreviewMode by remember(filePath, sessionId) { mutableStateOf(false) }
+    // Unique identity per full-screen editor opening: reopening the same path must produce a
+    // fresh session so the (path-keyed, long-lived) ViewModel never reuses stale editor state.
+    val effectiveSessionId = sessionId.ifEmpty {
+        rememberSaveable(filePath) { Uuid.random().toString() }
+    }
+    var isPreviewMode by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
     val document = viewModel.document
     val activeFilePath = document?.path?.toString() ?: filePath
     val content = viewModel.content
     val titleInput = if (document == null) com.bernaferrari.wordkeep.data.local.db.titleFromPath(filePath)
     else viewModel.titleInput
-    var initialAutoFocusConsumed by remember(filePath, sessionId) { mutableStateOf(false) }
+    var initialAutoFocusConsumed by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
     var editorFocusNonce by remember { mutableIntStateOf(0) }
-    var isFocusMode by remember(filePath, sessionId) { mutableStateOf(false) }
+    var isFocusMode by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
 
-    var showSearchDialog by remember(filePath, sessionId) { mutableStateOf(false) }
-    var showExportDialog by remember(filePath, sessionId) { mutableStateOf(false) }
-    var showOutlinePanel by remember(filePath, sessionId) { mutableStateOf(false) }
-    var showDocumentInfoDialog by remember(filePath, sessionId) { mutableStateOf(false) }
-    var showColorSheet by remember(filePath, sessionId) { mutableStateOf(false) }
+    var showSearchDialog by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
+    var showExportDialog by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
+    var showOutlinePanel by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
+    var showDocumentInfoDialog by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
+    var showColorSheet by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
 
     val noteColor = viewModel.noteColor
     val isArchived = viewModel.isArchived
     val assetManager: IAssetRepository = koinInject()
     val userMessageManager: UserMessageManager = koinInject()
-    var pendingImageInsert by remember(filePath, sessionId) { mutableStateOf<PickedImage?>(null) }
+    var pendingImageInsert by remember(filePath, effectiveSessionId) { mutableStateOf<PickedImage?>(null) }
     val launchImagePicker = rememberImagePickerLauncher { pendingImageInsert = it }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -129,7 +137,7 @@ fun EditorScreen(
     }
 
     val navigateBack by rememberUpdatedState(onNavigateBack)
-    DisposableEffect(onRegisterDismissHandler, viewModel, filePath, sessionId) {
+    DisposableEffect(onRegisterDismissHandler, viewModel, filePath, effectiveSessionId) {
         onRegisterDismissHandler?.invoke {
             scope.launch {
                 if (viewModel.save(commitTitle = true)) navigateBack()
@@ -144,19 +152,39 @@ fun EditorScreen(
         }
     }
 
-    LaunchedEffect(filePath, sessionId) { viewModel.load(filePath, sessionId) }
+    LaunchedEffect(filePath, effectiveSessionId) { viewModel.load(filePath, effectiveSessionId) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.flushOnStop() }
 
-    LaunchedEffect(pendingImageInsert) {
+    // Browser-only dirty guard: warn on tab close while edits (including title-only ones)
+    // are unsaved; no-op elsewhere. Registration uses refcounted pairs so overlapping
+    // editor surfaces never clear each other's guard during navigation.
+    val hasUnsavedEdits = document != null &&
+        (content.text != document?.content || viewModel.isTitleDirty)
+    DisposableEffect(hasUnsavedEdits) {
+        if (hasUnsavedEdits) com.bernaferrari.wordkeep.util.acquireEditorUnsavedChangesGuard()
+        onDispose {
+            if (hasUnsavedEdits) com.bernaferrari.wordkeep.util.releaseEditorUnsavedChangesGuard()
+        }
+    }
+
+    LaunchedEffect(pendingImageInsert, effectiveSessionId, activeFilePath) {
         val image = pendingImageInsert ?: return@LaunchedEffect
-        pendingImageInsert = null
-        if (viewModel.conflictState != null) return@LaunchedEffect
-        val relativePath = assetManager.addImage(activeFilePath.toPath(), image.data, image.fileName)
-        if (relativePath != null) {
-            undoRedo.pushImmediate(viewModel.content)
-            viewModel.updateContent(insertAtCursor(viewModel.content, "![]($relativePath)", ""))
-        } else {
-            userMessageManager.error(getString(Res.string.failed_to_save))
+        try {
+            if (viewModel.conflictState != null) return@LaunchedEffect
+            // Snapshot the insert target now; the asset write suspends and the editor session
+            // may change underneath — the target is verified again before touching content.
+            val targetPath = activeFilePath
+            val relativePath = assetManager.addImage(targetPath.toPath(), image.data, image.fileName)
+            if (viewModel.conflictState != null) return@LaunchedEffect
+            if (viewModel.document?.path?.toString() != targetPath) return@LaunchedEffect
+            if (relativePath != null) {
+                undoRedo.pushImmediate(viewModel.content)
+                viewModel.updateContent(insertAtCursor(viewModel.content, "![]($relativePath)", ""))
+            } else {
+                userMessageManager.error(getString(Res.string.failed_to_save))
+            }
+        } finally {
+            pendingImageInsert = null
         }
     }
 
@@ -281,6 +309,18 @@ fun EditorScreen(
                 .fillMaxSize()
                 .padding(paddingValues),
         ) {
+            if (document == null) {
+                if (viewModel.isLoading) {
+                    CircularProgressIndicator(Modifier.align(Alignment.Center))
+                } else {
+                    Text(
+                        stringResource(Res.string.failed_to_load_document_with_arg, filePath),
+                        Modifier.align(Alignment.Center),
+                    )
+                }
+                return@Box
+            }
+
             EditorFlipContent(
                 isPreviewMode = isPreviewMode,
                 activeFilePath = activeFilePath,
@@ -290,7 +330,7 @@ fun EditorScreen(
                 editorFontSize = editorFontSize,
                 wordWrap = wordWrap,
                 autoFormat = autoFormat,
-                editable = document != null && viewModel.conflictState == null,
+                editable = document != null && viewModel.conflictState == null && !isPreviewMode,
                 surfaceColor = editorContentSurfaceColor,
                 noteAccentColor = noteColor?.let(::Color),
                 isFocusMode = isFocusMode,
@@ -310,17 +350,6 @@ fun EditorScreen(
                 },
             )
 
-            if (document == null) {
-                if (viewModel.isLoading) {
-                    CircularProgressIndicator(Modifier.align(Alignment.Center))
-                } else {
-                    Text(
-                        stringResource(Res.string.failed_to_load_document_with_arg, filePath),
-                        Modifier.align(Alignment.Center),
-                    )
-                }
-                return@Box
-            }
             EditorOverlays(
                 showSearchDialog = showSearchDialog,
                 showExportDialog = showExportDialog,

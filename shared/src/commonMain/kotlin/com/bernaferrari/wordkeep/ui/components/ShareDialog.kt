@@ -108,8 +108,11 @@ fun ShareDialog(
                     title = stringResource(Res.string.share_as_markdown),
                     subtitle = stringResource(Res.string.share_text_only_description),
                     onClick = {
+                        if (isSharing) return@ShareOption
+                        // Synchronous guard-then-set: a second tap before the coroutine
+                        // schedules must not enqueue a duplicate share.
+                        isSharing = true
                         scope.launch {
-                            isSharing = true
                             try {
                                 shareService.shareFile(filePath, "Share Note")
                                 onDismiss()
@@ -133,8 +136,9 @@ fun ShareDialog(
                         title = stringResource(Res.string.share_with_images),
                         subtitle = stringResource(Res.string.share_with_images_description),
                         onClick = {
+                            if (isSharing) return@ShareOption
+                            isSharing = true
                             scope.launch {
-                                isSharing = true
                                 try {
                                     val assetsPath = assetManager.getAssetsFolderPath(filePath)
                                     shareService.shareMarkdownWithAssets(

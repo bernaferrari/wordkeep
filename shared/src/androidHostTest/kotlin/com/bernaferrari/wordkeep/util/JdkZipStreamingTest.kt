@@ -1,0 +1,75 @@
+package com.bernaferrari.wordkeep.util
+
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipInputStream
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class JdkZipStreamingTest {
+    private fun unzip(bytes: ByteArray): Map<String, ByteArray> {
+        val entries = mutableMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                entries[entry.name] = zip.readBytes()
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        return entries
+    }
+
+    @Test
+    fun symlinkEscapeAndNestedFiles_exactNamesAndBytesNoOutsideEntries() {
+        val root = Files.createTempDirectory("ziptest").toFile()
+        try {
+            val notes = File(root, "notes").apply { mkdirs() }
+            val assets = File(notes, "doc_assets").apply { mkdirs() }
+            val nested = File(assets, "nested").apply { mkdirs() }
+            // Private data outside the assets tree, symlinked from inside it.
+            val privateDir = File(root, "private-data").apply { mkdirs() }
+            File(privateDir, "secret.txt").writeText("must never export")
+            File(notes, "doc.md").writeText("# hello")
+            File(nested, "deep.png").writeBytes(byteArrayOf(4, 5, 6))
+            File(assets, "img.png").writeBytes(byteArrayOf(1, 2, 3))
+            Files.createSymbolicLink(File(assets, "escape").toPath(), privateDir.toPath())
+            Files.createSymbolicLink(File(assets, "linked.png").toPath(), File(nested, "deep.png").toPath())
+
+            val out = java.io.ByteArrayOutputStream()
+            JdkZipStreaming.writeNoteArchive(File(notes, "doc.md"), assets, out)
+            val entries = unzip(out.toByteArray())
+
+            assertEquals("# hello", entries["doc.md"]?.decodeToString())
+            assertContentEquals(byteArrayOf(1, 2, 3), entries["doc_assets/img.png"])
+            assertContentEquals(byteArrayOf(4, 5, 6), entries["doc_assets/nested/deep.png"])
+            assertFalse(entries.keys.any { "escape" in it || "secret" in it || "linked" in it },
+                "symlinked entries must never leak into the archive: ${entries.keys}")
+            assertFalse(entries.keys.any { it.contains("..") || it.startsWith("/") },
+                "entry names must be lexical relatives: ${entries.keys}")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun missingNoteThrows() {
+        val root = Files.createTempDirectory("ziptest").toFile()
+        try {
+            val result = runCatching {
+                JdkZipStreaming.writeNoteArchive(
+                    File(root, "missing.md"),
+                    File(root, "missing_assets"),
+                    java.io.ByteArrayOutputStream(),
+                )
+            }
+            assertTrue(result.isFailure)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+}

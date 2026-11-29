@@ -15,7 +15,7 @@ interface IFileRepository {
     suspend fun createFile(parent: Path, name: String): Path?
     suspend fun createFileWithContent(parent: Path, name: String, content: String): Path?
     suspend fun createDirectory(parent: Path, name: String): Path?
-    suspend fun deleteFile(path: Path): Boolean
+    suspend fun deleteTrashEntry(path: Path): Boolean
     suspend fun moveToTrash(path: Path): Path?
     suspend fun restoreFromTrash(path: Path): Path?
     suspend fun emptyTrash(): Boolean
@@ -26,6 +26,8 @@ interface IFileRepository {
     suspend fun moveFile(source: Path, destination: Path): Boolean
     suspend fun isDirectory(path: Path): Boolean
     suspend fun isFile(path: Path): Boolean
+    /** Strict existence check: true only when the path is confirmed absent; I/O errors propagate. */
+    suspend fun isMissing(path: Path): Boolean
     suspend fun readText(path: Path): String?
 }
 

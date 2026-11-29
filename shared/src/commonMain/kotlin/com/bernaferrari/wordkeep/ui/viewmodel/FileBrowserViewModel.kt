@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bernaferrari.wordkeep.domain.model.NoteLabel
 import com.bernaferrari.wordkeep.domain.model.NoteMetadata
-import com.bernaferrari.wordkeep.domain.model.isNoteFileName
 import com.bernaferrari.wordkeep.domain.repository.FileInfo
 import com.bernaferrari.wordkeep.domain.repository.FileSortOrder
 import com.bernaferrari.wordkeep.domain.repository.IFavoritesRepository
@@ -17,7 +16,10 @@ import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.FileBrowserActionContr
 import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.FileBrowserOperations
 import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.FileSelectionController
 import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.filterAndSortBrowserFiles
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.NotebookSearchResult
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.searchNotebook as searchNotebookFiles
 import com.bernaferrari.wordkeep.util.nowMillis
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import markor.shared.generated.resources.Res
 import markor.shared.generated.resources.failed_to_index_files
 import markor.shared.generated.resources.failed_to_load_files
@@ -94,8 +97,6 @@ class FileBrowserViewModel(
     private val _currentLabel = MutableStateFlow<String?>(null)
     val currentLabel: StateFlow<String?> = _currentLabel.asStateFlow()
     val labels: StateFlow<List<NoteLabel>> = noteMetadataRepository.observeLabels().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    private val _searchableNotes = MutableStateFlow<List<FileInfo>>(emptyList())
-    val searchableNotes: StateFlow<List<FileInfo>> = _searchableNotes.asStateFlow()
 
     val filteredFiles: StateFlow<List<FileInfo>> = combine(
         listOf<Flow<Any?>>(
@@ -108,20 +109,15 @@ class FileBrowserViewModel(
     private var currentPathString: String? = null
     private var indexJob: kotlinx.coroutines.Job? = null
 
-    fun refreshSearchableNotes() {
-        viewModelScope.launch {
-            try {
-                val root = settingsRepository.getNotebookDirectory.first().ifEmpty { defaultNotebookPath }.toPath()
-                _searchableNotes.value = fileRepository.listFilesRecursively(root).filter { file ->
-                    val relative = runCatching { file.path.relativeTo(root) }.getOrNull() ?: return@filter false
-                    relative.segments.none { it.startsWith(".") } && isNoteFileName(file.name)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+    /**
+     * Full-content notebook search on a background dispatcher: [path] is the effective
+     * notebook root (blank falls back to the default), and failures propagate to the
+     * caller so the UI can distinguish failure from an empty notebook.
+     */
+    internal suspend fun searchNotebook(path: String, query: String): NotebookSearchResult =
+        withContext(Dispatchers.Default) {
+            searchNotebookFiles(fileRepository, path.ifBlank { defaultNotebookPath }.toPath(), query)
         }
-    }
 
     suspend fun loadFiles(path: String?): String {
         _isLoading.value = true

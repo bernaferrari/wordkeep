@@ -67,6 +67,7 @@ import markor.shared.generated.resources.in_use
 import markor.shared.generated.resources.manage_images
 import markor.shared.generated.resources.no_images_attached
 import markor.shared.generated.resources.select_unused
+import markor.shared.generated.resources.some_items_not_deleted
 import markor.shared.generated.resources.unused_with_arg
 import okio.Path
 import org.jetbrains.compose.resources.pluralStringResource
@@ -83,6 +84,7 @@ fun AssetManagerSheet(
 ) {
     val scope = rememberCoroutineScope()
     val failedToLoadImages = stringResource(Res.string.failed_to_load_images)
+    val someItemsNotDeleted = stringResource(Res.string.some_items_not_deleted)
 
     var allAssets by remember { mutableStateOf<List<AssetInfo>>(emptyList()) }
     var orphanedAssets by remember { mutableStateOf<List<AssetInfo>>(emptyList()) }
@@ -91,6 +93,11 @@ fun AssetManagerSheet(
     var selectedAssets by remember { mutableStateOf<Set<Path>>(emptySet()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }
+    // Deletion intent is explicit state, never inferred from selection size: only the
+    // per-row trash action on an IN-USE asset is the destructive single-asset delete;
+    // every bulk or unused-asset deletion goes through the re-validating batch API.
+    var pendingInUseDelete by remember { mutableStateOf<Path?>(null) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
     val allOrphanedAssetsSelected = orphanedAssets.isNotEmpty() &&
         selectedAssets == orphanedAssets.mapTo(hashSetOf()) { it.path }
 
@@ -142,17 +149,24 @@ fun AssetManagerSheet(
                         if (isDeleting) return@Button
                         scope.launch {
                             isDeleting = true
+                            deleteError = null
                             try {
-                                var deleted = 0
-                                selectedAssets.forEach { path ->
-                                    if (assetManager.deleteAsset(path)) {
-                                        deleted++
-                                    }
+                                val inUseTarget = pendingInUseDelete
+                                val requested = inUseTarget?.let { setOf(it) } ?: selectedAssets
+                                val deleted = if (inUseTarget != null) {
+                                    // Explicitly confirmed single in-use delete.
+                                    if (assetManager.deleteAsset(inUseTarget)) setOf(inUseTarget) else emptySet()
+                                } else {
+                                    assetManager.deleteUnusedAssets(filePath, requested)
                                 }
                                 // Refresh lists
                                 allAssets = assetManager.listAssets(filePath)
                                 orphanedAssets = assetManager.findOrphanedAssets(filePath, content)
+                                if (deleted != requested) {
+                                    deleteError = someItemsNotDeleted
+                                }
                                 selectedAssets = emptySet()
+                                pendingInUseDelete = null
                                 showDeleteConfirm = false
                                 onAssetsDeleted()
 
@@ -160,7 +174,15 @@ fun AssetManagerSheet(
                                 assetManager.cleanupEmptyAssetsFolder(filePath)
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
-                            } catch (_: Exception) {
+                            } catch (e: Exception) {
+                                deleteError = "$failedToLoadImages: ${e.message.orEmpty()}"
+                                selectedAssets = emptySet()
+                                pendingInUseDelete = null
+                                showDeleteConfirm = false
+                                runCatching {
+                                    allAssets = assetManager.listAssets(filePath)
+                                    orphanedAssets = assetManager.findOrphanedAssets(filePath, content)
+                                }
                             } finally {
                                 isDeleting = false
                             }
@@ -257,6 +279,23 @@ fun AssetManagerSheet(
                     )
                 }
             } else {
+                if (deleteError != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            deleteError!!,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { deleteError = null }) {
+                            Text(stringResource(Res.string.close))
+                        }
+                    }
+                }
                 // Stats
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -358,7 +397,8 @@ fun AssetManagerSheet(
                                 }
                             },
                             onDelete = {
-                                selectedAssets = setOf(asset.path)
+                                pendingInUseDelete = if (isOrphaned) null else asset.path
+                                selectedAssets = if (isOrphaned) setOf(asset.path) else emptySet()
                                 showDeleteConfirm = true
                             }
                         )

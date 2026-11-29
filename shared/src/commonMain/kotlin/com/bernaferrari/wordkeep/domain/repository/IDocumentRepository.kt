@@ -61,6 +61,9 @@ interface IDocumentRepository {
     ): DocumentSaveResult
     suspend fun createDocument(path: Path, content: String = ""): Document?
     suspend fun deleteDocument(path: Path): Boolean
+
+    /** Deletes only when the current on-disk content still matches [expectedContent] exactly. */
+    suspend fun deleteDocumentIfUnchanged(path: Path, expectedContent: String): Boolean
     suspend fun renameDocument(document: Document, newName: String): DocumentRenameResult
     suspend fun documentExists(path: Path): Boolean
     suspend fun readContent(path: Path): String?

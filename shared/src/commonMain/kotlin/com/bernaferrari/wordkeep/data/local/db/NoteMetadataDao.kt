@@ -80,6 +80,51 @@ interface NoteMetadataDao {
     }
 
     @Transaction
+    suspend fun upsertFromContentTx(path: String, content: String, nowMillis: Long) {
+        val existing = getNoteByPath(path)
+        upsertNote(NoteMetadataMapper.buildNoteEntity(path, content, existing, nowMillis))
+    }
+
+    @Transaction
+    suspend fun upsertFromPathTx(path: String, nowMillis: Long) {
+        val existing = getNoteByPath(path)
+        upsertNote(NoteMetadataMapper.buildNoteEntityFromPath(path, existing, nowMillis))
+    }
+
+    @Transaction
+    suspend fun setColorForPath(path: String, color: Int?, nowMillis: Long) {
+        val note = getNoteByPath(path)
+            ?: NoteMetadataMapper.buildNoteEntityFromPath(path, null, nowMillis)
+        upsertNote(note.copy(color = color))
+    }
+
+    @Transaction
+    suspend fun setArchivedForPath(path: String, archived: Boolean, nowMillis: Long) {
+        val note = getNoteByPath(path)
+            ?: NoteMetadataMapper.buildNoteEntityFromPath(path, null, nowMillis)
+        upsertNote(note.copy(isArchived = archived))
+    }
+
+    @Transaction
+    suspend fun togglePinnedForPath(path: String, nowMillis: Long) {
+        val existing = getNoteByPath(path)
+        if (existing == null) {
+            upsertNote(NoteMetadataMapper.buildNoteEntityFromPath(path, null, nowMillis).copy(pinned = true))
+        } else {
+            upsertNote(existing.copy(pinned = !existing.pinned))
+        }
+    }
+
+    @Transaction
+    suspend fun setLabelsForPathTx(path: String, labels: List<String>, nowMillis: Long) {
+        if (getNoteByPath(path) == null) {
+            upsertNote(NoteMetadataMapper.buildNoteEntityFromPath(path, null, nowMillis))
+        }
+        val note = getNoteByPath(path) ?: return
+        replaceLabelsForNote(note.id, labels)
+    }
+
+    @Transaction
     suspend fun moveNotePath(oldPath: String, newPath: String, nowMillis: Long) {
         if (oldPath == newPath) return
         val existing = getNoteByPath(oldPath) ?: return

@@ -133,4 +133,128 @@ class ImageAssetManagerTest {
         assertEquals("env_assets", normal.name)
         assertEquals("note_assets", manager.getAssetsFolderPath("/notes/note.md".toPath()).name)
     }
+
+    @Test
+    fun extractImageReferences_referenceStyleAndEscapedParentheses() {
+        val manager = ImageAssetManager.createForTesting(FakeFileSystem())
+        val content = """
+            ![alt][hero]
+            [hero]: ./doc_assets/ref%20image.png
+            ![inline](./doc_assets/img\(1\).png)
+        """.trimIndent()
+        val refs = manager.extractImageReferences(content)
+        assertTrue(refs.any { "ref%20image.png" in it }, "reference-style target must be found: $refs")
+        assertTrue(refs.any { "img(1).png" in it }, "escaped parentheses must be unescaped: $refs")
+    }
+
+    @Test
+    fun exactFilenameToken_distinguishesImgFromMyImg() {
+        val manager = ImageAssetManager.createForTesting(FakeFileSystem())
+        assertTrue(manager.containsExactFilenameToken("see (img.png) here", "img.png"))
+        assertTrue(manager.containsExactFilenameToken("![x](./doc_assets/img.png)", "img.png"))
+        assertFalse(manager.containsExactFilenameToken("![x](./doc_assets/my_img.png)", "img.png"))
+        assertFalse(manager.containsExactFilenameToken("backup: img.png.bak", "img.png"))
+    }
+
+    @Test
+    fun findOrphanedAssets_plainTextMentionProtectsAsset() = runTest {
+        val fs = FakeFileSystem()
+        val manager = ImageAssetManager.createForTesting(fs)
+        val mdPath = "/notes/doc.md".toPath()
+        fs.createDirectories("/notes/doc_assets".toPath())
+        fs.write("/notes/doc_assets/photo.jpg".toPath()) { writeUtf8("img") }
+        val content = "this note uses photo.jpg in plain text"
+
+        val orphans = manager.findOrphanedAssets(mdPath, content)
+
+        assertTrue(orphans.isEmpty(), "exact-token mention must protect the asset: $orphans")
+    }
+
+    @Test
+    fun deleteUnusedAssets_unreadableNoteAbortsDeletion() = runTest {
+        val fs = FakeFileSystem()
+        val manager = ImageAssetManager.createForTesting(fs)
+        val mdPath = "/notes/missing.md".toPath()
+        fs.createDirectories("/notes/missing_assets".toPath())
+        val assetPath = "/notes/missing_assets/photo.jpg".toPath()
+        fs.write(assetPath) { writeUtf8("img") }
+
+        val result = runCatching { manager.deleteUnusedAssets(mdPath, setOf(assetPath)) }
+
+        assertTrue(result.isFailure, "unreadable note must abort the batch")
+        assertTrue(fs.exists(assetPath), "nothing may be deleted")
+    }
+
+    @Test
+    fun deleteUnusedAssets_referenceAddedAfterDiscoveryProtectsSelectedAsset() = runTest {
+        val fs = FakeFileSystem()
+        val manager = ImageAssetManager.createForTesting(fs)
+        val mdPath = "/notes/doc.md".toPath()
+        fs.createDirectories("/notes/doc_assets".toPath())
+        val assetPath = "/notes/doc_assets/photo.jpg".toPath()
+        fs.write(assetPath) { writeUtf8("img") }
+        fs.write(mdPath) { writeUtf8("![x](./doc_assets/photo.jpg)") }
+
+        val deleted = manager.deleteUnusedAssets(mdPath, setOf(assetPath))
+
+        assertTrue(deleted.isEmpty(), "now-used selected asset must survive")
+        assertTrue(fs.exists(assetPath))
+    }
+
+    @Test
+    fun deleteUnusedAssets_selectedUnusedRemovedUnselectedUnusedStays() = runTest {
+        val fs = FakeFileSystem()
+        val manager = ImageAssetManager.createForTesting(fs)
+        val mdPath = "/notes/doc.md".toPath()
+        fs.createDirectories("/notes/doc_assets".toPath())
+        val selected = "/notes/doc_assets/one.jpg".toPath()
+        val unselected = "/notes/doc_assets/two.jpg".toPath()
+        fs.write(selected) { writeUtf8("1") }
+        fs.write(unselected) { writeUtf8("2") }
+        fs.write(mdPath) { writeUtf8("no images here") }
+
+        val deleted = manager.deleteUnusedAssets(mdPath, setOf(selected))
+
+        assertEquals(setOf(selected), deleted)
+        assertFalse(fs.exists(selected), "selected unused asset must be deleted")
+        assertTrue(fs.exists(unselected), "unselected unused asset must never be touched")
+    }
+
+    @Test
+    fun deleteUnusedAssets_neverTouchesFilesOutsideAssetsDir() = runTest {
+        val fs = FakeFileSystem()
+        val manager = ImageAssetManager.createForTesting(fs)
+        val mdPath = "/notes/doc.md".toPath()
+        fs.createDirectories("/notes/doc_assets".toPath())
+        val outside = "/notes/other.jpg".toPath()
+        fs.write(outside) { writeUtf8("x") }
+        fs.write(mdPath) { writeUtf8("nothing") }
+
+        val deleted = manager.deleteUnusedAssets(mdPath, setOf(outside))
+
+        assertTrue(deleted.isEmpty())
+        assertTrue(fs.exists(outside), "paths outside the assets dir must be rejected")
+    }
+
+    @Test
+    fun percentDecodeAndScanSurface_mixedUnicodeLiteralAndEncodedSpaces() {
+        val manager = ImageAssetManager.createForTesting(FakeFileSystem())
+        // Multi-byte unicode must survive decoding unsplit; literals stay untouched.
+        val decoded = manager.percentDecode("./doc_assets/caf%C3%A9 photo.png")
+        kotlin.test.assertEquals("./doc_assets/café photo.png", decoded)
+        kotlin.test.assertEquals("literal ünïcode %zz intact", manager.percentDecode("literal ünïcode %zz intact"))
+    }
+
+    @Test
+    fun extractImageReferences_angleBracketAndReferenceDefinitions() {
+        val manager = ImageAssetManager.createForTesting(FakeFileSystem())
+        val content = """
+            ![a](<./doc_assets/my photo.png> "caption")
+            ![b][ref]
+            [ref]: ./doc_assets/reference.png
+        """.trimIndent()
+        val refs = manager.extractImageReferences(content)
+        assertTrue(refs.any { "my photo.png" in it }, "angle-bracketed target with space: $refs")
+        assertTrue(refs.any { "reference.png" in it }, "reference definition target: $refs")
+    }
 }

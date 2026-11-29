@@ -88,3 +88,31 @@ WORDKEEP_SIGNING_PROPERTIES="$HOME/.local/share/wordkeep/release-signing/signing
 ```
 
 The AAB is written to `app/build/outputs/bundle/flavorGplayRelease/`. Back up the upload keystore and credentials securely. The Play signing key and upload key are separate when using Google Play App Signing.
+
+## Note reliability release gate
+
+Repeatable automated scenarios (run before every release; all use synthetic fixtures, never real notes):
+
+- **Lifecycle survivor test** — two notes created, one edited with a simulated external edit, conflict copy preserved byte-exact, rename, trash and restore into an occupied name, then a fresh repository reopen asserting the exact content of every survivor. Lives in the shared repository lifecycle tests.
+- **Failure-injection suites** — per-key throwing storage, corrupted/blank/wrong-shape indexes, malformed trash wrappers with extra files, unreadable notes during asset cleanup, missing export sources: destructive operations must fail closed and user bytes must survive untouched.
+- **Cross-tab mutation tests** — real browser Web Locks: a held lock queues the second caller, a cancelled queued caller never blocks a third.
+- **Concurrent metadata tests** — real in-memory Room: racing pin/color/archive/label/content writes on one note all survive.
+
+Gradle tasks (run sequentially if memory requires):
+
+```
+./gradlew :shared:jvmTest :shared:testAndroidHostTest :app:testFlavorDefaultDebugUnitTest :app:assembleFlavorDefaultDebug --console=plain
+./gradlew :shared:wasmJsBrowserTest :webApp:wasmJsBrowserDistribution --console=plain
+./scripts/verify-web-deploy.sh --ci --skip-build
+./gradlew :shared:iosSimulatorArm64Test :shared:linkDebugFrameworkIosSimulatorArm64 --console=plain
+git diff --check
+```
+
+### Manual device checklist (cannot be automated)
+
+- Background the app mid-edit with the OS task switcher and reopen: no lost text, no stale conflict.
+- Edit the same note in two genuine browser tabs, then refresh one of them: external edit and local draft both survive, conflict resolution behaves.
+- Share a note as ZIP, then share the same note again after editing; the recipient must still be able to read the first ZIP's exact bytes.
+- Browser storage limits: private browsing / quota-restricted storage must show a readable error on the loading shell, never a permanent spinner.
+
+These gates reduce the risk of data loss; they are not a guarantee the app is free of bugs.

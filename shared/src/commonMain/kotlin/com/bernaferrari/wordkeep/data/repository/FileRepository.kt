@@ -59,6 +59,8 @@ class FileRepository(
                     .sortedWith(compareBy<FileInfo> { foldersFirst && !it.isDirectory }.then(sortOrder.comparator()))
             } catch (e: IOException) {
                 emptyList()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptyList()
             }
@@ -69,17 +71,15 @@ class FileRepository(
             if (!fileSystem.exists(directory) || fileSystem.metadataOrNull(directory)?.isDirectory != true) {
                 return@withContext emptyList()
             }
-            try {
-                fileSystem.listRecursively(directory)
-                    .filter { path ->
-                        !path.relativeTo(directory).segments.any { it.startsWith(".") } &&
-                            fileSystem.metadataOrNull(path)?.isRegularFile == true
-                    }
-                    .mapNotNull { getFileInfo(it, includePreview) }
-                    .toList()
-            } catch (_: IOException) {
-                emptyList()
-            }
+            // Traversal I/O failures must propagate: an unreadable tree is not an empty tree,
+            // and callers reconciling metadata against the result need the distinction.
+            fileSystem.listRecursively(directory)
+                .filter { path ->
+                    !path.relativeTo(directory).segments.any { it.startsWith(".") } &&
+                        fileSystem.metadataOrNull(path)?.isRegularFile == true
+                }
+                .mapNotNull { getFileInfo(it, includePreview) }
+                .toList()
         }
 
     override suspend fun searchFiles(
@@ -152,7 +152,7 @@ class FileRepository(
                         fileSystem.createDirectories(parent)
                     }
                     val filePath = fileSystem.resolveUniquePath(parent, name)
-                    fileSystem.write(filePath) {
+                    fileSystem.write(filePath, mustCreate = true) {
                     }
                     filePath
                 } catch (e: IOException) {
@@ -169,7 +169,7 @@ class FileRepository(
                         fileSystem.createDirectories(parent)
                     }
                     val filePath = fileSystem.resolveUniquePath(parent, name)
-                    fileSystem.write(filePath) {
+                    fileSystem.write(filePath, mustCreate = true) {
                         writeUtf8(content)
                     }
                     filePath
@@ -192,20 +192,25 @@ class FileRepository(
             }
         }
 
-    override suspend fun deleteFile(path: Path): Boolean = withContext(Dispatchers.Default) {
+    override suspend fun deleteTrashEntry(path: Path): Boolean = withContext(Dispatchers.Default) {
         noteFileMutations.withLock {
+            val trash = getTrashPath().normalized()
+            // Only well-formed trash entries may be deleted — never fall back to deleting a live path.
+            if (path != path.normalized()) return@withLock false
+            val entry = trashEntry(trash, path) ?: return@withLock false
+            if (originalTrashPath(trash, path) == null) return@withLock false
+            if (fileSystem.metadataOrNull(path) == null) return@withLock false
+            // Malformed/multi-item wrappers must never wipe siblings: anything beyond
+            // exactly {item/, original-path} at the wrapper root rejects the operation.
+            if (!isWellFormedTrashWrapper(entry)) return@withLock false
+            val items = fileSystem.listOrNull(entry / "item") ?: return@withLock false
+            if (items != listOf(path)) return@withLock false
             try {
-                val entry = trashEntry(getTrashPath(), path)
-                if (entry != null) {
-                    fileSystem.deleteRecursively(entry)
-                    return@withLock true
-                }
-                val metadata = fileSystem.metadata(path)
-                if (metadata.isDirectory) {
-                    fileSystem.deleteRecursively(path)
-                } else {
-                    fileSystem.delete(path)
-                }
+                // Delete only what the trash system verifiably created.
+                fileSystem.deleteRecursively(path, mustExist = true)
+                fileSystem.delete(entry / "original-path", mustExist = true)
+                fileSystem.delete(entry / "item", mustExist = false)
+                fileSystem.delete(entry, mustExist = false)
                 true
             } catch (e: IOException) {
                 false
@@ -216,11 +221,22 @@ class FileRepository(
     @OptIn(ExperimentalUuidApi::class)
     override suspend fun moveToTrash(path: Path): Path? = withContext(Dispatchers.Default) {
         noteFileMutations.withLock {
-            val trash = getTrashPath()
+            val trash = getTrashPath().normalized()
+            val normalizedPath = path.normalized()
             val entry = trash / Uuid.random().toString()
             val destination = entry / "item" / path.name
             try {
-                if (path == trash || path.segments.any { it == trashDirectoryName }) return@withLock null
+                // Relative input can never produce a restorable entry.
+                if (!path.isAbsolute) return@withLock null
+                if (normalizedPath != path) return@withLock null
+                if (normalizedPath.segments.any { it == trashDirectoryName }) return@withLock null
+                // Never trash the filesystem root, the notebook root, or any ancestor of the trash.
+                var ancestor: Path? = trash
+                while (ancestor != null) {
+                    if (ancestor == normalizedPath) return@withLock null
+                    ancestor = ancestor.parent
+                }
+                if (normalizedPath.parent == null) return@withLock null
                 fileSystem.createDirectories(destination.parent!!)
                 fileSystem.write(entry / "original-path") {
                     writeUtf8(path.normalized().toString())
@@ -236,14 +252,26 @@ class FileRepository(
 
     override suspend fun restoreFromTrash(path: Path): Path? = withContext(Dispatchers.Default) {
         noteFileMutations.withLock {
-            val trash = getTrashPath()
+            val trash = getTrashPath().normalized()
+            if (path != path.normalized()) return@withLock null
+            val entry = trashEntry(trash, path) ?: return@withLock null
             val original = originalTrashPath(trash, path) ?: return@withLock null
             val parent = original.parent ?: return@withLock null
+            // Malformed/multi-item wrappers are never restored or cleaned up — siblings must survive.
+            if (!isWellFormedTrashWrapper(entry)) return@withLock null
+            val items = fileSystem.listOrNull(entry / "item") ?: return@withLock null
+            if (items != listOf(path)) return@withLock null
+            if (fileSystem.metadataOrNull(path) == null) return@withLock null
             try {
                 fileSystem.createDirectories(parent)
                 val destination = fileSystem.resolveUniquePath(parent, original.name)
                 fileSystem.atomicMove(path, destination)
-                trashEntry(trash, path)?.let { runCatching { fileSystem.deleteRecursively(it) } }
+                // Clean up only verified trash-system files; extra files reject the wrapper above.
+                runCatching {
+                    fileSystem.delete(entry / "original-path", mustExist = false)
+                    fileSystem.delete(entry / "item", mustExist = false)
+                    fileSystem.delete(entry, mustExist = false)
+                }
                 destination
             } catch (_: IOException) {
                 null
@@ -257,14 +285,31 @@ class FileRepository(
     private fun originalTrashPath(trash: Path, path: Path): Path? {
         val entry = trashEntry(trash, path) ?: return null
         return try {
-            fileSystem.read(entry / "original-path") { readUtf8().toPath(normalize = true) }
-                .takeIf { original ->
-                    original.name == path.name &&
-                        trashDirectoryName !in original.segments && ".." !in original.segments
-                }
+            val raw = fileSystem.read(entry / "original-path") { readUtf8() }
+            // Validate the raw recording BEFORE normalization using okio semantics —
+            // hand-rolled string splitting mishandles backslash segments and root forms.
+            val recorded = raw.toPath(normalize = false)
+            if (!recorded.isAbsolute) return null
+            if (".." in recorded.segments) return null
+            if (trashDirectoryName in recorded.segments) return null
+            recorded.normalized()
+                .takeIf { original -> original.name == path.name }
         } catch (_: IOException) {
             null
+        } catch (_: IllegalArgumentException) {
+            // Malformed marker content — never act on it.
+            null
         }
+    }
+
+    /**
+     * Verified wrapper contents: exactly `item/` and `original-path`, nothing else.
+     * Malformed wrappers with extra files at the root are never acted on — recursive
+     * deletion could wipe data the trash system did not create.
+     */
+    private fun isWellFormedTrashWrapper(entry: Path): Boolean {
+        val entries = fileSystem.listOrNull(entry) ?: return false
+        return entries.toSet() == setOf(entry / "item", entry / "original-path")
     }
 
     override suspend fun emptyTrash(): Boolean = withContext(Dispatchers.Default) {
@@ -318,8 +363,31 @@ class FileRepository(
         withContext(Dispatchers.Default) {
             noteFileMutations.withLock {
                 try {
-                    fileSystem.copy(source, destination)
-                    true
+                    // Never overwrite an existing destination (self-copy included).
+                    if (source == destination) return@withLock false
+                    if (fileSystem.metadataOrNull(destination) != null) return@withLock false
+                    // Open the source FIRST: a missing source must fail before the
+                    // destination is even reserved, so no empty file can appear.
+                    val sourceHandle = fileSystem.source(source)
+                    try {
+                        var destinationOwned = false
+                        try {
+                            fileSystem.write(destination, mustCreate = true) {
+                                destinationOwned = true
+                                writeAll(sourceHandle)
+                            }
+                            true
+                        } catch (e: IOException) {
+                            // Only remove a destination this copy actually created — a failed
+                            // exclusive reservation means some other file owns that path.
+                            if (destinationOwned) {
+                                runCatching { fileSystem.delete(destination, mustExist = false) }
+                            }
+                            throw e
+                        }
+                    } finally {
+                        sourceHandle.close()
+                    }
                 } catch (e: IOException) {
                     false
                 }
@@ -330,6 +398,9 @@ class FileRepository(
         withContext(Dispatchers.Default) {
             noteFileMutations.withLock {
                 try {
+                    // Never overwrite an existing destination (self-move included).
+                    if (source == destination) return@withLock false
+                    if (fileSystem.metadataOrNull(destination) != null) return@withLock false
                     fileSystem.atomicMove(source, destination)
                     true
                 } catch (e: IOException) {
@@ -351,6 +422,18 @@ class FileRepository(
             fileSystem.metadata(path).isRegularFile
         } catch (e: IOException) {
             false
+        }
+    }
+
+    override suspend fun isMissing(path: Path): Boolean = withContext(Dispatchers.Default) {
+        // KeyValueFileSystem browsing reads can fall back to a cached/seed index when
+        // storage is unreadable — destructive pruning must use the authoritative strict
+        // index instead, which fails rather than confirming a file absent.
+        val kvfs = fileSystem as? com.bernaferrari.wordkeep.util.KeyValueFileSystem
+        if (kvfs != null) {
+            kvfs.metadataAuthoritative(path) == null
+        } else {
+            fileSystem.metadataOrNull(path) == null
         }
     }
 

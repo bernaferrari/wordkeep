@@ -29,37 +29,32 @@ import org.koin.core.annotation.Single
 class IosShareService : ShareService {
 
     override fun shareFile(path: Path, title: String?) {
-        try {
-            val fileUrl = NSURL.fileURLWithPath(path.toString())
-            shareItems(listOf(fileUrl), title)
-        } catch (e: Exception) {
-            println("ShareService: Failed to share file - ${e.message}")
-        }
+        // Share the immutable per-request snapshot bytes (never the live note file) so
+        // edits during the share sheet cannot corrupt what the recipient receives.
+        val bytes = com.bernaferrari.wordkeep.util.platformFileSystem.read(path) { readByteArray() }
+        shareFile(path.name, bytes, title, "text/plain")
     }
 
     override fun shareText(text: String, title: String?) {
-        try {
-            shareItems(listOf(text), title)
-        } catch (e: Exception) {
-            println("ShareService: Failed to share text - ${e.message}")
-        }
+        shareItems(listOf(text), title)
     }
 
     override fun shareFile(fileName: String, content: ByteArray, title: String?, mimeType: String) {
-        try {
-            // Create temporary file
-            val tempDir = NSFileManager.defaultManager.temporaryDirectory
-            val safeFileName = sanitizeSingleFileName(fileName)
-            val fileUrl = tempDir.URLByAppendingPathComponent(safeFileName)
-                ?: return println("ShareService: Failed to create temp file URL")
+        // Unique per-request directory: repeated exports of the same file name can never
+        // overwrite each other's snapshot bytes.
+        val tempDir = NSFileManager.defaultManager.temporaryDirectory
+        val exportDir = tempDir.URLByAppendingPathComponent(com.bernaferrari.wordkeep.util.uniqueExportDirName(), isDirectory = true)
+            ?: throw IllegalStateException("ShareService: failed to create export directory URL")
+        val dirCreated = NSFileManager.defaultManager.createDirectoryAtURL(exportDir, withIntermediateDirectories = true, attributes = null, error = null)
+        if (!dirCreated) throw IllegalStateException("ShareService: failed to create export directory")
+        val safeFileName = sanitizeSingleFileName(fileName)
+        val fileUrl = exportDir.URLByAppendingPathComponent(safeFileName)
+            ?: throw IllegalStateException("ShareService: failed to create temp file URL")
 
-            // Write content to temp file
-            content.toNSData().writeToURL(fileUrl, atomically = true)
+        val written = content.toNSData().writeToURL(fileUrl, atomically = true)
+        if (!written) throw IllegalStateException("ShareService: failed to write export file")
 
-            shareItems(listOf(fileUrl), title)
-        } catch (e: Exception) {
-            println("ShareService: Failed to share file content - ${e.message}")
-        }
+        shareItems(listOf(fileUrl), title)
     }
 
     override fun shareMarkdownWithAssets(
@@ -67,71 +62,44 @@ class IosShareService : ShareService {
         assetsFolderPath: Path,
         title: String?
     ) {
-        try {
-            val fileManager = NSFileManager.defaultManager
-
-            // Create temp zip file
-            val tempDir = fileManager.temporaryDirectory
-            val zipFileName = zipArchiveNameFor(markdownPath.name)
-            val zipUrl = tempDir.URLByAppendingPathComponent(zipFileName)
-                ?: return shareFile(markdownPath, title) // Fallback
-
-            // Remove existing zip if present
-            fileManager.removeItemAtURL(zipUrl, null)
-
-            // Create zip using pure Kotlin ZipWriter
-            val zipPath = zipUrl.path?.toPath()
-                ?: return shareFile(markdownPath, title)
-            val zipWriter = com.bernaferrari.wordkeep.util.ZipWriter(zipPath)
-
-            // Add markdown file
-            zipWriter.addFile(markdownPath.name, markdownPath)
-
-            // Add assets folder if it exists
-            val assetsPath = assetsFolderPath.toString()
-            if (fileManager.fileExistsAtPath(assetsPath)) {
-                zipWriter.addDirectory(assetsFolderPath.name, assetsFolderPath)
-            }
-
-            zipWriter.write()
-
-            // Share the zip file
-            shareItems(listOf(zipUrl), title)
-        } catch (e: Exception) {
-            println("ShareService: Failed to share with assets - ${e.message}")
-            // Fallback to just the markdown file
-            shareFile(markdownPath, title)
-        }
+        // Strict archive: a missing note or unreadable asset tree fails the export
+        // instead of silently substituting a partial zip or bare markdown.
+        val zipBytes = com.bernaferrari.wordkeep.util.noteArchiveBytes(markdownPath, assetsFolderPath)
+        shareFile(zipArchiveNameFor(markdownPath.name), zipBytes, title, "application/zip")
     }
 
     private fun shareItems(items: List<Any>, title: String?) {
         val present = {
             val root = IosPlatformHolder.rootViewController ?: getCurrentViewController()
-            val viewController = root?.let { topMostViewController(it) }
-            if (viewController == null) {
-                println("ShareService: No view controller available")
-            } else {
-                val activityViewController = UIActivityViewController(
-                    activityItems = items,
-                    applicationActivities = null
-                )
-
-                activityViewController.popoverPresentationController?.let { popover ->
-                    popover.sourceView = viewController.view
-                    popover.sourceRect = viewController.view.bounds
-                }
-
-                viewController.presentViewController(
-                    activityViewController,
-                    animated = true,
-                    completion = null
-                )
+            val viewController = checkNotNull(root?.let { topMostViewController(it) }) {
+                "ShareService: no view controller available for presentation"
             }
+            val activityViewController = UIActivityViewController(
+                activityItems = items,
+                applicationActivities = null
+            )
+
+            activityViewController.popoverPresentationController?.let { popover ->
+                popover.sourceView = viewController.view
+                popover.sourceRect = viewController.view.bounds
+            }
+
+            viewController.presentViewController(
+                activityViewController,
+                animated = true,
+                completion = null
+            )
         }
         if (platform.Foundation.NSThread.isMainThread) {
             present()
         } else {
-            platform.darwin.dispatch_async(platform.darwin.dispatch_get_main_queue()) { present() }
+            // Marshal to main synchronously so presentation errors propagate to the
+            // caller instead of being lost inside an async fire-and-forget block.
+            var result: Result<Unit>? = null
+            platform.darwin.dispatch_sync(platform.darwin.dispatch_get_main_queue()) {
+                result = runCatching { present() }
+            }
+            (result ?: Result.failure(IllegalStateException("ShareService: presentation did not run"))).getOrThrow()
         }
     }
 

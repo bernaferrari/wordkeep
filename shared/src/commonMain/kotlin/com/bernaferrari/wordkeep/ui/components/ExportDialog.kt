@@ -105,8 +105,10 @@ fun ExportDialog(
                 icon = MaterialSymbols.Filled.Description,
                 onClick = {
                     if (isExporting) return@ExportOption
+                    // Set synchronously before launching: a true double-click must not
+                    // enqueue a second export before the first coroutine even starts.
+                    isExporting = true
                     scope.launch {
-                        isExporting = true
                         try {
                             shareService.shareFile(
                                 fileName = fileName,
@@ -131,8 +133,10 @@ fun ExportDialog(
                 icon = MaterialSymbols.AutoMirrored.Filled.TextSnippet,
                 onClick = {
                     if (isExporting) return@ExportOption
+                    // Set synchronously before launching: a true double-click must not
+                    // enqueue a second export before the first coroutine even starts.
+                    isExporting = true
                     scope.launch {
-                        isExporting = true
                         try {
                             shareService.shareText(markdownContent, shareTextLabel)
                             currentOnDismiss()
@@ -151,9 +155,23 @@ fun ExportDialog(
                 subtitle = copyDescription,
                 icon = MaterialSymbols.Filled.ContentCopy,
                 onClick = {
-                    clipboardManager.setText(AnnotatedString(markdownContent))
-                    userMessageManager.success(copyTitle)
-                    onDismiss()
+                    if (isExporting) return@ExportOption
+                    // Set synchronously before launching: a true double-click must not
+                    // enqueue a second export before the first coroutine even starts.
+                    isExporting = true
+                    scope.launch {
+                        try {
+                            clipboardManager.setText(AnnotatedString(markdownContent))
+                            userMessageManager.success(copyTitle)
+                            currentOnDismiss()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            userMessageManager.error("Export failed: ${e.message}")
+                        } finally {
+                            isExporting = false
+                        }
+                    }
                 }
             )
         )

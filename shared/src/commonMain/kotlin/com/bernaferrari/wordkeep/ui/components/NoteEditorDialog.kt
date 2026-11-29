@@ -39,7 +39,7 @@ fun NoteEditorDialog(
     sourceBounds: Rect?,
     expansion: () -> Float,
     openKeyboardOnStart: Boolean = false,
-    sessionId: Int = 0,
+    sessionId: String = "",
     onDismiss: () -> Unit,
 ) {
     var dismissHandler by remember(filePath, sessionId) { mutableStateOf<(() -> Unit)?>(null) }

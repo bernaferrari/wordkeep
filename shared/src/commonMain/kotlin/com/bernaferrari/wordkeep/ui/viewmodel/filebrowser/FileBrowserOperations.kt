@@ -58,7 +58,7 @@ internal class FileBrowserOperations(
         return pathString
     }
 
-    suspend fun deletePermanently(path: Path): Boolean = fileRepository.deleteFile(path)
+    suspend fun deleteTrashEntry(path: Path): Boolean = fileRepository.deleteTrashEntry(path)
 
     suspend fun moveToTrash(path: Path): Path? = fileRepository.moveToTrash(path)
 

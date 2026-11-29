@@ -34,7 +34,7 @@ internal class FileBrowserActionController(
         try {
             if (isTrashMode) {
                 trashFiles.value = trashFiles.value.filterNot { it.path == path }
-                if (operations.deletePermanently(path)) {
+                if (operations.deleteTrashEntry(path)) {
                     operations.removeTrashMetadata(path)
                     messageManager.success(getString(Res.string.deleted_permanently))
                 } else {
@@ -104,7 +104,7 @@ internal class FileBrowserActionController(
             if (isTrashMode) {
                 trashFiles.value = trashFiles.value.filterNot { it.path in selectedSet }
                 selected.forEach { path ->
-                    if (operations.deletePermanently(path)) operations.removeTrashMetadata(path) else failures++
+                    if (operations.deleteTrashEntry(path)) operations.removeTrashMetadata(path) else failures++
                 }
             } else {
                 files.value = files.value.filterNot { it.path in selectedSet }
@@ -124,7 +124,10 @@ internal class FileBrowserActionController(
             throw e
         } catch (e: Exception) {
             clearSelection()
-            runCatching { if (isTrashMode) loadTrashFiles() else refreshFiles() }
+            val reload = runCatching { if (isTrashMode) loadTrashFiles() else refreshFiles() }
+            reload.exceptionOrNull()?.let { reloadError ->
+                if (reloadError is kotlinx.coroutines.CancellationException) throw reloadError
+            }
             messageManager.error(getString(Res.string.failed_to_delete_with_arg, e.message ?: ""))
         }
     }

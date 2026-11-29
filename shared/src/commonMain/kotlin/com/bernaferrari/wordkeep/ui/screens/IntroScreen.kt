@@ -30,6 +30,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,6 +78,7 @@ import markor.shared.generated.resources.choose_storage_location
 import markor.shared.generated.resources.get_started
 import markor.shared.generated.resources.intro_description
 import markor.shared.generated.resources.intro_local_first
+import markor.shared.generated.resources.ok
 import markor.shared.generated.resources.private_storage
 import markor.shared.generated.resources.recommended
 import markor.shared.generated.resources.saved
@@ -84,6 +87,7 @@ import markor.shared.generated.resources.shared_storage
 import markor.shared.generated.resources.storage_external_description
 import markor.shared.generated.resources.storage_internal_description
 import markor.shared.generated.resources.storage_permission_denied
+import markor.shared.generated.resources.storage_setup_failed
 import markor.shared.generated.resources.welcome_to_markor
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -105,6 +109,7 @@ fun IntroScreen(
     var requestPermissions by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
     var isFinishing by remember { mutableStateOf(false) }
+    var storageError by remember { mutableStateOf(false) }
 
     fun finishWithPrivateStorage() {
         if (isFinishing) return
@@ -118,6 +123,7 @@ fun IntroScreen(
                 throw e
             } catch (_: Exception) {
                 isFinishing = false
+                storageError = true
             }
         }
     }
@@ -139,6 +145,7 @@ fun IntroScreen(
                     } catch (_: Exception) {
                         isFinishing = false
                         requestPermissions = false
+                        storageError = true
                     }
                 }
             }
@@ -148,6 +155,18 @@ fun IntroScreen(
             permissionDenied = true
         },
     )
+
+    if (storageError) {
+        AlertDialog(
+            onDismissRequest = { storageError = false },
+            title = { Text(stringResource(Res.string.storage_setup_failed)) },
+            confirmButton = {
+                TextButton(onClick = { storageError = false }) {
+                    Text(stringResource(Res.string.ok))
+                }
+            },
+        )
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -164,7 +183,10 @@ fun IntroScreen(
                 IntroStep.Welcome -> WelcomePage(
                     onContinue = {
                         if (supportsSharedStorage) step = IntroStep.Storage
-                        else finishWithPrivateStorage()
+                        else {
+                            storageError = false
+                            finishWithPrivateStorage()
+                        }
                     },
                     enabled = !isFinishing,
                 )
@@ -172,12 +194,14 @@ fun IntroScreen(
                 IntroStep.Storage -> StorageSelectionPage(
                     onBack = {
                         permissionDenied = false
+                        storageError = false
                         step = IntroStep.Welcome
                     },
                     onPrivateSelected = ::finishWithPrivateStorage,
                     onSharedSelected = {
                         if (!isFinishing) {
                             permissionDenied = false
+                            storageError = false
                             requestPermissions = true
                         }
                     },

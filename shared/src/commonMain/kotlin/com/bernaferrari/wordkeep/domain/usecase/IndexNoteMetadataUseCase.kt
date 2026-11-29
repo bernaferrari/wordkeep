@@ -30,6 +30,12 @@ class IndexNoteMetadataUseCase(
             return@withLock
         }
 
+        // Never reconcile against an unconfirmed root: an unreadable or unmounted notebook
+        // must not become permission to erase user metadata.
+        if (!fileRepository.isDirectory(root) || fileRepository.isMissing(root)) {
+            return@withLock
+        }
+
         val existing = metadataRepository.observeNotes().first().associateBy { it.path }
         val files = fileRepository.listFilesRecursively(root, includePreview = false)
             .filter { isNoteFileName(it.name) }
@@ -66,11 +72,16 @@ class IndexNoteMetadataUseCase(
             }
         }
 
+        // The root may have disappeared mid-scan (unmounted/removed): recheck before pruning.
+        if (fileRepository.isMissing(root) || !fileRepository.isDirectory(root)) {
+            return@withLock
+        }
+
         for (path in existing.keys - indexed) {
             val file = path.toPath()
             val relative = runCatching { file.relativeTo(root) }.getOrNull() ?: continue
             if (relative.segments.isEmpty() || relative.segments.any { it == ".." || it.startsWith(".") }) continue
-            if (!fileRepository.isFile(file)) {
+            if (fileRepository.isMissing(file)) {
                 try {
                     metadataRepository.deleteByPath(path)
                     if (path in pending.dirtyPaths) reconciledPaths += path

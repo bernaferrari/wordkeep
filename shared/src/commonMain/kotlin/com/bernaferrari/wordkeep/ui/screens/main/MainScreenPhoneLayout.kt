@@ -74,6 +74,8 @@ import com.bernaferrari.wordkeep.ui.screens.filebrowser.FileBrowserContent
 import com.bernaferrari.wordkeep.ui.viewmodel.FileBrowserViewModel
 import com.bernaferrari.wordkeep.ui.viewmodel.FileFilterMode
 import com.bernaferrari.wordkeep.ui.viewmodel.MainViewModel
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.NotebookSearchUiState
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.notebookSearchStates
 import markor.shared.generated.resources.Res
 import markor.shared.generated.resources.all
 import markor.shared.generated.resources.archive
@@ -130,46 +132,10 @@ internal fun MainScreenPhoneLayout(
     /** Optional max content width so ultra-wide desktops don't stretch the grid endlessly. */
     contentMaxWidthDp: Int? = null,
 ) {
-    val files by fileBrowserViewModel.files.collectAsState()
-    val trashFiles by fileBrowserViewModel.trashFiles.collectAsState()
     val favorites by fileBrowserViewModel.favorites.collectAsState()
     val noteMetadataByPath by fileBrowserViewModel.noteMetadataByPath.collectAsState()
     var isSearchScreenOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-
-    // Search covers the whole notebook, folders included; until that list arrives, the open folder.
-    val allNotes by fileBrowserViewModel.searchableNotes.collectAsState()
-    LaunchedEffect(isSearchScreenOpen) {
-        if (isSearchScreenOpen) fileBrowserViewModel.refreshSearchableNotes()
-    }
-    val searchableFiles = remember(files, allNotes) {
-        allNotes.ifEmpty { files.filter { !it.isDirectory } }
-    }
-    val searchResults = remember(searchableFiles, searchQuery) {
-        val query = searchQuery.trim().lowercase()
-        if (query.isBlank()) {
-            searchableFiles
-                .sortedByDescending { it.lastModified }
-                .take(40)
-        } else {
-            searchableFiles
-                .mapNotNull { file ->
-                    val name = file.name.lowercase()
-                    val preview = file.preview.orEmpty().lowercase()
-                    val score = when {
-                        name.startsWith(query) -> 0
-                        name.contains(query) -> 1
-                        preview.contains(query) -> 2
-                        else -> return@mapNotNull null
-                    }
-                    score to file
-                }
-                .sortedWith(compareBy<Pair<Int, com.bernaferrari.wordkeep.domain.repository.FileInfo>> { it.first }
-                    .thenByDescending { it.second.lastModified })
-                .map { it.second }
-                .take(80)
-        }
-    }
 
     BackHandler(enabled = isSearchScreenOpen) {
         searchQuery = ""
@@ -177,11 +143,25 @@ internal fun MainScreenPhoneLayout(
     }
 
     if (isSearchScreenOpen && !isSelectionMode) {
+        // Composition-owned search state scoped to the effective root, the trimmed query and
+        // the retry counter: every keystroke, navigation or retry resets to Loading and the
+        // previous scan is cancelled with the effect, so stale results are never published.
+        val needle = searchQuery.trim()
+        var searchRetry by remember { mutableStateOf(0) }
+        var searchState by remember(notebookDirectory, needle, searchRetry) {
+            mutableStateOf<NotebookSearchUiState>(NotebookSearchUiState.Loading)
+        }
+        LaunchedEffect(notebookDirectory, needle, searchRetry) {
+            notebookSearchStates(needle) {
+                fileBrowserViewModel.searchNotebook(notebookDirectory, needle)
+            }.collect { searchState = it }
+        }
         SearchScreen(
             query = searchQuery,
-            results = searchResults,
+            state = searchState,
             noteColors = noteMetadataByPath.mapValues { it.value.color },
             onQueryChange = { searchQuery = it },
+            onRetry = { searchRetry++ },
             onClose = {
                 searchQuery = ""
                 isSearchScreenOpen = false

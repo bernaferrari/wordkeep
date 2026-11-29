@@ -1,10 +1,19 @@
 package com.bernaferrari.wordkeep.data.repository
 
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okio.FileSystem
 import okio.Path
 
-internal val noteFileMutations = Mutex()
+internal object noteFileMutations {
+    private val mutex = Mutex()
+
+    suspend fun <T> withLock(block: suspend () -> T): T = mutex.withLock {
+        withPlatformNoteLock(block)
+    }
+}
+
+internal expect suspend fun <T> withPlatformNoteLock(block: suspend () -> T): T
 
 internal fun sanitizeSingleFileName(requestedName: String): String {
     val sanitized = requestedName
