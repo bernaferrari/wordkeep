@@ -4,6 +4,7 @@ import com.bernaferrari.wordkeep.domain.repository.FileSortOrder
 import com.bernaferrari.wordkeep.data.local.BrowserStorage
 import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,9 +33,9 @@ internal class WasmSettingsRepository : ISettingsRepository {
     private val wordWrapState = boolFlow("markor.settings.wordWrap", true)
     private val autoFormatState = boolFlow("markor.settings.autoFormat", true)
     private val fontSizeState = intFlow("markor.settings.fontSize", 14)
-    private val notebookDirState = stringFlow("markor.settings.notebookDir", "")
-    private val quickNotePathState = stringFlow("markor.settings.quickNotePath", "")
-    private val todoPathState = stringFlow("markor.settings.todoPath", "")
+    private val notebookDirState = stringFlow(NOTEBOOK_DIR_KEY, "")
+    private val quickNotePathState = stringFlow(QUICK_NOTE_KEY, "")
+    private val todoPathState = stringFlow(TODO_KEY, "")
     private val themeState = stringFlow("markor.settings.theme", "markor")
     private val externalStorageState = boolFlow("markor.settings.externalStorage", false)
 
@@ -47,11 +48,20 @@ internal class WasmSettingsRepository : ISettingsRepository {
     override val isWordWrap: Flow<Boolean> = wordWrapState.asStateFlow()
     override val isEditorAutoFormat: Flow<Boolean> = autoFormatState.asStateFlow()
     override val getEditorFontSize: Flow<Int> = fontSizeState.asStateFlow()
-    override val getNotebookDirectory: Flow<String> = notebookDirState.asStateFlow()
-    override val getQuickNoteFilePath: Flow<String> = quickNotePathState.asStateFlow()
-    override val getTodoFilePath: Flow<String> = todoPathState.asStateFlow()
+    override val getNotebookDirectory: Flow<String> = pathFlow(notebookDirState, NOTEBOOK_DIR_KEY)
+    override val getQuickNoteFilePath: Flow<String> = pathFlow(quickNotePathState, QUICK_NOTE_KEY)
+    override val getTodoFilePath: Flow<String> = pathFlow(todoPathState, TODO_KEY)
     override val getAppTheme: Flow<String> = themeState.asStateFlow()
     override val isExternalStorageEnabled: Flow<Boolean> = externalStorageState.asStateFlow()
+
+    // Recovery must compare against persisted references, which another tab may have edited.
+    private fun pathFlow(state: MutableStateFlow<String>, key: String): Flow<String> =
+        state.onStart { state.value = BrowserStorage.getString(key).orEmpty() }
+
+    private fun persistPath(state: MutableStateFlow<String>, key: String, value: String) {
+        BrowserStorage.setString(key, value)
+        state.value = value
+    }
 
     private fun setBool(state: MutableStateFlow<Boolean>, key: String, value: Boolean) {
         state.value = value
@@ -96,17 +106,23 @@ internal class WasmSettingsRepository : ISettingsRepository {
         setInt(fontSizeState, "markor.settings.fontSize", value)
 
     override suspend fun setNotebookDirectory(value: String) =
-        setString(notebookDirState, "markor.settings.notebookDir", value)
+        persistPath(notebookDirState, NOTEBOOK_DIR_KEY, value)
 
     override suspend fun setQuickNoteFilePath(value: String) =
-        setString(quickNotePathState, "markor.settings.quickNotePath", value)
+        persistPath(quickNotePathState, QUICK_NOTE_KEY, value)
 
     override suspend fun setTodoFilePath(value: String) =
-        setString(todoPathState, "markor.settings.todoPath", value)
+        persistPath(todoPathState, TODO_KEY, value)
 
     override suspend fun setAppTheme(value: String) =
         setString(themeState, "markor.settings.theme", value)
 
     override suspend fun setExternalStorageEnabled(value: Boolean) =
         setBool(externalStorageState, "markor.settings.externalStorage", value)
+
+    private companion object {
+        const val NOTEBOOK_DIR_KEY = "markor.settings.notebookDir"
+        const val QUICK_NOTE_KEY = "markor.settings.quickNotePath"
+        const val TODO_KEY = "markor.settings.todoPath"
+    }
 }

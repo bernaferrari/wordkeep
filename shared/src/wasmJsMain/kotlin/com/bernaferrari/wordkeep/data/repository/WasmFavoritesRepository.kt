@@ -14,15 +14,13 @@ import org.koin.core.annotation.Single
 internal class WasmFavoritesRepository : IFavoritesRepository {
     private val json = Json { ignoreUnknownKeys = true }
 
-    private fun loadSet(key: String): Set<String> {
-        val raw = runCatching { BrowserStorage.getString(key) }.getOrNull() ?: return emptySet()
-        return runCatching { json.decodeFromString<List<String>>(raw).toSet() }.getOrDefault(emptySet())
-    }
+    private fun loadStoredPaths(key: String): List<String> =
+        BrowserStorage.getString(key)?.let { json.decodeFromString<List<String>>(it) }.orEmpty()
 
-    private fun loadList(key: String): List<String> {
-        val raw = runCatching { BrowserStorage.getString(key) }.getOrNull() ?: return emptyList()
-        return runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
-    }
+    private fun loadList(key: String): List<String> =
+        runCatching { loadStoredPaths(key) }.getOrDefault(emptyList())
+
+    private fun loadSet(key: String): Set<String> = loadList(key).toSet()
 
     private val favoritesState = MutableStateFlow(loadSet(FAV_KEY))
     private val recentState = MutableStateFlow(loadList(RECENT_KEY))
@@ -50,10 +48,19 @@ internal class WasmFavoritesRepository : IFavoritesRepository {
     }
 
     override suspend fun updatePath(oldPath: String, newPath: String) {
-        favoritesState.value = loadSet(FAV_KEY).map { it.replaceMovedPath(oldPath, newPath) }.toSet()
-        recentState.value = loadList(RECENT_KEY).map { it.replaceMovedPath(oldPath, newPath) }
-        persistFav()
-        runCatching { BrowserStorage.setString(RECENT_KEY, json.encodeToString(recentState.value)) }
+        val favorites = loadStoredPaths(FAV_KEY).toSet()
+        val updatedFavorites = favorites.map { it.replaceMovedPath(oldPath, newPath) }.toSet()
+        if (updatedFavorites != favorites) {
+            BrowserStorage.setString(FAV_KEY, json.encodeToString(updatedFavorites.toList()))
+        }
+        favoritesState.value = updatedFavorites
+
+        val recents = loadStoredPaths(RECENT_KEY)
+        val updatedRecents = recents.map { it.replaceMovedPath(oldPath, newPath) }
+        if (updatedRecents != recents) {
+            BrowserStorage.setString(RECENT_KEY, json.encodeToString(updatedRecents))
+        }
+        recentState.value = updatedRecents
     }
 
     override suspend fun recordFileAccess(path: String) {

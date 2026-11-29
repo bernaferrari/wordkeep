@@ -402,12 +402,6 @@ class EditorViewModel(
                 val result = commitTitleRenameIfNeeded(title, document) { doc, name ->
                     when (val renameResult = documentRepository.renameDocument(doc, name)) {
                         is DocumentRenameResult.Renamed -> {
-                            try {
-                                favoritesRepository.updatePath(doc.path.toString(), renameResult.path.toString())
-                            } catch (error: CancellationException) {
-                                throw error
-                            } catch (_: Exception) {
-                            }
                             // Migrate the journal only after every suspension completed, so
                             // the latest typed text travels under the actual new path.
                             val existingDraft = draftStore.get(doc.path.toString())

@@ -6,16 +6,18 @@ import com.bernaferrari.wordkeep.domain.repository.ConflictPolicy
 import com.bernaferrari.wordkeep.domain.repository.DocumentRenameResult
 import com.bernaferrari.wordkeep.domain.repository.DocumentSaveResult
 import com.bernaferrari.wordkeep.domain.repository.IDocumentRepository
+import com.bernaferrari.wordkeep.domain.repository.IFavoritesRepository
 import com.bernaferrari.wordkeep.domain.repository.INoteMetadataRepository
 import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
 import com.bernaferrari.wordkeep.domain.repository.MetadataReconciliationState
+import com.bernaferrari.wordkeep.util.KeyValueFileSystem
 import com.bernaferrari.wordkeep.util.nowMillis
 import com.bernaferrari.wordkeep.util.platformFileSystem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okio.FileNotFoundException
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -30,20 +32,38 @@ class DocumentRepository(
     private val settingsRepository: ISettingsRepository,
     private val noteMetadataRepository: INoteMetadataRepository,
     private val reconciliationState: MetadataReconciliationState,
+    private val renameRecovery: DocumentRenameRecovery,
     @Named("default_notebook_path") private val defaultNotebookPath: String,
 ) : IDocumentRepository {
 
     private var fileSystem: FileSystem = platformFileSystem
 
-    @OptIn(ExperimentalUuidApi::class)
     private fun writeAtomically(target: Path, content: String) {
+        val browserFileSystem = fileSystem as? KeyValueFileSystem
+        if (browserFileSystem != null) {
+            browserFileSystem.writeUtf8Atomically(target, content)
+        } else {
+            withStagedWrite(target, content) { fileSystem.atomicMove(it, target) }
+        }
+    }
+
+    @OptIn(ExperimentalUuidApi::class)
+    private inline fun <T> withStagedWrite(target: Path, content: String, commit: (Path) -> T): T {
         val temporary = (target.parent ?: ".".toPath()) / ".wordkeep-${Uuid.random()}.tmp"
         try {
             fileSystem.write(temporary, mustCreate = true) { writeUtf8(content) }
-            fileSystem.atomicMove(temporary, target)
+            return commit(temporary)
         } finally {
-            if (fileSystem.exists(temporary)) fileSystem.delete(temporary)
+            runCatching { fileSystem.delete(temporary) }
         }
+    }
+
+    private fun readDiskVersion(document: Document): Document? = try {
+        val modified = fileSystem.metadata(document.path).lastModifiedAtMillis ?: 0L
+        val text = fileSystem.read(document.path) { readUtf8() }
+        document.copy(content = text, lastModified = modified)
+    } catch (_: FileNotFoundException) {
+        null
     }
 
     private suspend fun syncMetadataOrMarkDirty(path: Path, content: String, updatedAt: Long): Boolean =
@@ -94,33 +114,37 @@ class DocumentRepository(
     ): DocumentSaveResult = withContext(Dispatchers.Default) {
         noteFileMutations.withLock {
             try {
-                val exists = fileSystem.exists(document.path)
-                if (!exists && conflictPolicy != ConflictPolicy.OVERWRITE) {
-                    return@withLock DocumentSaveResult.Failed(DocumentSaveResult.FailureReason.NOT_FOUND)
-                }
-                if (!exists) {
+                var diskDocument = readDiskVersion(document)
+                val overwrite = conflictPolicy == ConflictPolicy.OVERWRITE
+                if (diskDocument == null && overwrite) {
                     fileSystem.createDirectories(document.path.parent ?: ".".toPath())
                 }
 
-                var diskContent: String? = null
-                var diskLastModified = 0L
-                if (exists) {
-                    val diskMetadata = fileSystem.metadata(document.path)
-                    diskContent = fileSystem.read(document.path) { readUtf8() }
-                    diskLastModified = diskMetadata.lastModifiedAtMillis ?: 0L
+                // The browser lock covers the read and the single index commit. External
+                // native tools can write during staging, so check again after staging.
+                if (!overwrite && fileSystem !is KeyValueFileSystem && diskDocument?.content == document.content &&
+                    diskDocument.content != content
+                ) {
+                    withStagedWrite(document.path, content) { staged ->
+                        diskDocument = readDiskVersion(document)
+                        if (diskDocument?.content == document.content) {
+                            fileSystem.atomicMove(staged, document.path)
+                            diskDocument = document.copy(content = content)
+                        }
+                    }
                 }
 
-                if (exists && conflictPolicy != ConflictPolicy.OVERWRITE &&
-                    diskContent != document.content && diskContent != content
+                val currentDisk = diskDocument
+                if (currentDisk == null && !overwrite) {
+                    return@withLock DocumentSaveResult.Failed(DocumentSaveResult.FailureReason.NOT_FOUND)
+                }
+
+                if (currentDisk != null && !overwrite &&
+                    currentDisk.content != document.content && currentDisk.content != content
                 ) {
-                    val currentDiskContent = diskContent.orEmpty()
-                    val diskDocument = document.copy(
-                        content = currentDiskContent,
-                        lastModified = diskLastModified,
-                    )
                     if (conflictPolicy == ConflictPolicy.FAIL_ON_CONFLICT) {
                         return@withLock DocumentSaveResult.Conflict(
-                            diskDocument = diskDocument,
+                            diskDocument = currentDisk,
                             conflictCopyPath = null,
                         )
                     }
@@ -149,18 +173,18 @@ class DocumentRepository(
                     )
                     syncMetadataOrMarkDirty(
                         path = document.path,
-                        content = currentDiskContent,
-                        updatedAt = diskLastModified,
+                        content = currentDisk.content,
+                        updatedAt = currentDisk.lastModified,
                     )
 
                     return@withLock DocumentSaveResult.Conflict(
-                        diskDocument = diskDocument,
+                        diskDocument = currentDisk,
                         conflictCopyPath = conflictCopyPath,
                         conflictCopyMetadataSynced = conflictMetadataSynced,
                     )
                 }
 
-                if (diskContent != content || !exists) {
+                if (currentDisk?.content != content) {
                     writeAtomically(document.path, content)
                 }
                 val savedModified = fileSystem.metadata(document.path).lastModifiedAtMillis ?: nowMillis()
@@ -249,70 +273,27 @@ class DocumentRepository(
     override suspend fun renameDocument(document: Document, newName: String): DocumentRenameResult =
         withContext(Dispatchers.Default) {
             noteFileMutations.withLock {
-                val oldPath = document.path
-                val parent = oldPath.parent ?: ".".toPath()
-                val newPath = try {
-                    fileSystem.resolveUniquePath(parent, newName, excludePath = oldPath)
-                } catch (e: IOException) {
-                    return@withLock DocumentRenameResult.Failed(e)
-                }
-                if (newPath == oldPath) return@withLock DocumentRenameResult.Renamed(oldPath)
-
-                var settingsReadable = true
-                var notebook = defaultNotebookPath.toPath()
-                var quickNote = ""
-                var todo = ""
                 try {
-                    notebook = settingsRepository.getNotebookDirectory.first()
-                        .ifBlank { defaultNotebookPath }.toPath()
-                    quickNote = settingsRepository.getQuickNoteFilePath.first()
-                        .ifEmpty { (notebook / "quicknote.md").toString() }
-                    todo = settingsRepository.getTodoFilePath.first()
-                        .ifEmpty { (notebook / "todo.txt").toString() }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    settingsReadable = false
-                }
-
-                try {
-                    fileSystem.atomicMove(oldPath, newPath)
-                } catch (e: IOException) {
-                    return@withLock DocumentRenameResult.Failed(e)
-                }
-
-                var settingsSynced = settingsReadable
-                if (settingsReadable) {
-                    try {
-                        if (quickNote.toPath() == oldPath) settingsRepository.setQuickNoteFilePath(newPath.toString())
-                        if (todo.toPath() == oldPath) settingsRepository.setTodoFilePath(newPath.toString())
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        settingsSynced = false
+                    val protectedPaths = renameRecovery.recoverLocked(fileSystem)
+                    val oldPath = document.path
+                    val parent = oldPath.parent ?: ".".toPath()
+                    val newPath = fileSystem.resolveUniquePath(parent, newName, excludePath = oldPath)
+                    if (newPath == oldPath) return@withLock DocumentRenameResult.Renamed(oldPath)
+                    if (oldPath.toString() in protectedPaths || newPath.toString() in protectedPaths) {
+                        return@withLock DocumentRenameResult.Failed()
                     }
-                }
 
-                val metadataSynced = try {
-                    noteMetadataRepository.updatePath(
-                        oldPath = oldPath.toString(),
-                        newPath = newPath.toString(),
-                        nowMillis = fileSystem.metadata(newPath).lastModifiedAtMillis ?: nowMillis(),
-                    )
-                    true
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    reconciliationState.markDirty(newPath.toString())
-                    reconciliationState.markFullScanNeeded()
-                    false
+                    if (!fileSystem.metadata(oldPath).isRegularFile) return@withLock DocumentRenameResult.Failed()
+                    val pending = renameRecovery.prepare(fileSystem, oldPath, newPath)
+                    if (fileSystem.exists(newPath)) {
+                        fileSystem.delete(pending.journal)
+                        return@withLock DocumentRenameResult.Failed()
+                    }
+                    fileSystem.atomicMove(oldPath, newPath)
+                    renameRecovery.finish(fileSystem, pending)
+                } catch (e: IOException) {
+                    DocumentRenameResult.Failed(e)
                 }
-
-                DocumentRenameResult.Renamed(
-                    path = newPath,
-                    settingsSynced = settingsSynced,
-                    metadataSynced = metadataSynced,
-                )
             }
         }
 
@@ -337,10 +318,14 @@ class DocumentRepository(
             reconciliationState: MetadataReconciliationState = MetadataReconciliationState(),
             defaultNotebookPath: String = "/Notebook",
             fileSystem: FileSystem,
+            favoritesRepository: IFavoritesRepository,
         ): DocumentRepository = DocumentRepository(
             settingsRepository = settingsRepository,
             noteMetadataRepository = noteMetadataRepository,
             reconciliationState = reconciliationState,
+            renameRecovery = DocumentRenameRecovery.createForTesting(
+                fileSystem, settingsRepository, noteMetadataRepository, favoritesRepository,
+            ),
             defaultNotebookPath = defaultNotebookPath,
         ).apply { this.fileSystem = fileSystem }
     }

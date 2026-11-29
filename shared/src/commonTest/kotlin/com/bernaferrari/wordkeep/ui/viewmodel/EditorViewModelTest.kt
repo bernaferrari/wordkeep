@@ -195,9 +195,8 @@ class EditorViewModelTest {
     }
 
     @Test
-    fun saveWithCommitTitle_renamesDocumentAndUpdatesFavorites() = runTest(dispatcher) {
+    fun saveWithCommitTitle_renamesDocument() = runTest(dispatcher) {
         val fixture = loadedFixture(testScheduler)
-        fixture.favorites.addFavorite(fixture.path.toString())
         fixture.viewModel.titleInput = "renamed"
 
         val result = fixture.viewModel.save(commitTitle = true)
@@ -206,8 +205,6 @@ class EditorViewModelTest {
         val renamedPath = "/notes/renamed.md".toPath()
         assertEquals(renamedPath, fixture.viewModel.document?.path)
         assertEquals("old", fixture.documents.files[renamedPath])
-        assertFalse(fixture.path.toString() in fixture.favorites.favorites.first())
-        assertTrue(renamedPath.toString() in fixture.favorites.favorites.first())
     }
 
     private suspend fun loadedFixture(scheduler: TestCoroutineScheduler): EditorFixture {

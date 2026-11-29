@@ -3,6 +3,7 @@ package com.bernaferrari.wordkeep.data.repository
 import com.bernaferrari.wordkeep.domain.repository.ConflictPolicy
 import com.bernaferrari.wordkeep.domain.repository.DocumentSaveResult
 import com.bernaferrari.wordkeep.domain.repository.MetadataReconciliationState
+import com.bernaferrari.wordkeep.test.InMemoryFavoritesRepository
 import com.bernaferrari.wordkeep.test.InMemoryNoteMetadataRepository
 import com.bernaferrari.wordkeep.test.InMemorySettingsRepository
 import kotlinx.coroutines.test.runTest
@@ -29,6 +30,7 @@ class NotebookLifecycleIntegrationTest {
         val documents = DocumentRepository.createForTesting(
             settingsRepository = settings,
             noteMetadataRepository = metadata,
+            favoritesRepository = InMemoryFavoritesRepository(),
             reconciliationState = reconciliation,
             fileSystem = fs,
         )
@@ -66,6 +68,7 @@ class NotebookLifecycleIntegrationTest {
         val freshDocuments = DocumentRepository.createForTesting(
             settingsRepository = settings,
             noteMetadataRepository = metadata,
+            favoritesRepository = InMemoryFavoritesRepository(),
             reconciliationState = MetadataReconciliationState(),
             fileSystem = fs,
         )

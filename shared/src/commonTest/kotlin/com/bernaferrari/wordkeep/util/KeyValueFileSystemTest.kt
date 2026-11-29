@@ -2,6 +2,7 @@ package com.bernaferrari.wordkeep.util
 
 import com.bernaferrari.wordkeep.data.repository.DocumentRepository
 import com.bernaferrari.wordkeep.domain.repository.DocumentSaveResult
+import com.bernaferrari.wordkeep.test.InMemoryFavoritesRepository
 import com.bernaferrari.wordkeep.test.InMemoryNoteMetadataRepository
 import com.bernaferrari.wordkeep.test.InMemorySettingsRepository
 import kotlinx.coroutines.test.runTest
@@ -50,6 +51,28 @@ class KeyValueFileSystemTest {
         assertEquals(1, firstBlobs.size)
         assertEquals(1, secondBlobs.size)
         assertNotEquals(firstBlobs, secondBlobs)
+    }
+
+    @Test
+    fun documentSavePublishesOneIndexUpdateAndLeavesAttachmentsAlone() = runTest {
+        val store = MemoryKeyValueStore()
+        val fs = createFileSystem(store)
+        val note = "/Notebook/note.md".toPath()
+        val attachment = "/Notebook/image.png".toPath()
+        fs.writeText(attachment, "image data")
+        val attachmentKey = store.blobKeys().single()
+        fs.writeText(note, "before")
+        val documents = documentRepository(fs)
+        val document = assertNotNull(documents.loadDocument(note))
+        store.resetTracking()
+
+        val result = documents.saveDocument(document, "after")
+
+        assertTrue(result is DocumentSaveResult.Saved)
+        assertEquals(1, store.writeCount(INDEX_KEY))
+        assertEquals(0, store.readCount(attachmentKey))
+        assertEquals(0, store.writeCount(attachmentKey))
+        assertEquals("after", fs.readText(note))
     }
 
     @Test
@@ -399,6 +422,7 @@ class KeyValueFileSystemTest {
         DocumentRepository.createForTesting(
             settingsRepository = InMemorySettingsRepository(),
             noteMetadataRepository = InMemoryNoteMetadataRepository(),
+            favoritesRepository = InMemoryFavoritesRepository(),
             defaultNotebookPath = "/Notebook",
             fileSystem = fileSystem,
         )

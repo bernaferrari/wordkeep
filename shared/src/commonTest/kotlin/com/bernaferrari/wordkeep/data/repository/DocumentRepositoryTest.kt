@@ -6,11 +6,14 @@ import com.bernaferrari.wordkeep.domain.repository.DocumentRenameResult
 import com.bernaferrari.wordkeep.domain.repository.DocumentSaveResult
 import com.bernaferrari.wordkeep.domain.repository.MetadataReconciliationState
 import com.bernaferrari.wordkeep.domain.usecase.IndexNoteMetadataUseCase
+import com.bernaferrari.wordkeep.test.InMemoryFavoritesRepository
 import com.bernaferrari.wordkeep.test.InMemoryNoteMetadataRepository
 import com.bernaferrari.wordkeep.test.InMemorySettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import okio.ForwardingFileSystem
 import okio.Path
+import okio.Sink
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 import kotlin.test.Test
@@ -163,24 +166,66 @@ class DocumentRepositoryTest {
     }
 
     @Test
-    fun renameDocument_metadataFailureReturnsPartialSuccessAndReconciles() = runTest {
+    fun renameDocument_retriesMetadataAndReferencesAfterRestart() = runTest {
         val fixture = documentFixture()
-        val path = fixture.writeNote("note.md", "content")
+        val path = fixture.writeNote("quicknote.md", "content")
         fixture.metadata.upsertFromPath(path.toString(), 1)
+        fixture.metadata.setColor(path.toString(), 7)
+        fixture.metadata.setLabelsForPath(path.toString(), listOf("work"))
+        val before = assertNotNull(fixture.metadata.getNoteByPath(path.toString()))
+        fixture.favorites.addFavorite(path.toString())
         fixture.metadata.failNextUpdatePath = true
+        fixture.settings.failNextWrite = true
 
         val result = fixture.documents.renameDocument(fixture.document(path, "content"), "renamed.md")
-
         val renamed = assertIs<DocumentRenameResult.Renamed>(result)
         assertFalse(renamed.metadataSynced)
+        assertFalse(renamed.settingsSynced)
         assertEquals("content", fixture.read(renamed.path))
-        assertTrue(fixture.reconciliation.snapshot().hasPendingWork)
 
-        fixture.indexUseCase()(fixture.root)
+        val recovery = DocumentRenameRecovery.createForTesting(
+            fixture.fs, fixture.settings, fixture.metadata, fixture.favorites,
+        )
+        val files = FileRepository.createForTesting(settingsRepository = fixture.settings, fileSystem = fixture.fs)
+        val freshIndex = IndexNoteMetadataUseCase(files, fixture.metadata, MetadataReconciliationState(), recovery)
+        freshIndex(fixture.root)
+        freshIndex(fixture.root)
 
-        assertNotNull(fixture.metadata.getNoteByPath(renamed.path.toString()))
+        val recovered = assertNotNull(fixture.metadata.getNoteByPath(renamed.path.toString()))
+        assertEquals(before.id, recovered.id)
+        assertEquals(7, recovered.color)
+        assertEquals(listOf("work"), recovered.labels.map { it.name })
         assertNull(fixture.metadata.getNoteByPath(path.toString()))
-        assertFalse(fixture.reconciliation.snapshot().hasPendingWork)
+        assertEquals(renamed.path.toString(), fixture.settings.getQuickNoteFilePath.first())
+        assertEquals(setOf(renamed.path.toString()), fixture.favorites.favorites.first())
+        assertTrue(fixture.fs.list("/Private/.wordkeep-renames".toPath()).isEmpty())
+    }
+
+    @Test
+    fun saveDocument_preservesExternalEditMadeDuringStaging() = runTest {
+        val fixture = documentFixture()
+        val path = fixture.writeNote("note.md", "original")
+        val racingFs = object : ForwardingFileSystem(fixture.fs) {
+            private var edited = false
+
+            override fun sink(file: Path, mustCreate: Boolean): Sink {
+                val sink = super.sink(file, mustCreate)
+                if (!edited && file.name.startsWith(".wordkeep-") && file.name.endsWith(".tmp")) {
+                    edited = true
+                    fixture.writeExisting(path, "external edit during staging")
+                }
+                return sink
+            }
+        }
+        val documents = DocumentRepository.createForTesting(
+            fixture.settings, fixture.metadata, fileSystem = racingFs, favoritesRepository = fixture.favorites,
+        )
+
+        val result = documents.saveDocument(fixture.document(path, "original"), "local edit")
+
+        val conflict = assertIs<DocumentSaveResult.Conflict>(result)
+        assertEquals("external edit during staging", fixture.read(path))
+        assertEquals("local edit", fixture.read(assertNotNull(conflict.conflictCopyPath)))
     }
 
     @Test
@@ -209,14 +254,16 @@ class DocumentRepositoryTest {
         fs.createDirectories(root)
         val settings = InMemorySettingsRepository()
         val metadata = InMemoryNoteMetadataRepository()
+        val favorites = InMemoryFavoritesRepository()
         val reconciliation = MetadataReconciliationState()
         val documents = DocumentRepository.createForTesting(
             settingsRepository = settings,
             noteMetadataRepository = metadata,
+            favoritesRepository = favorites,
             reconciliationState = reconciliation,
             fileSystem = fs,
         )
-        return DocumentFixture(fs, root, settings, metadata, reconciliation, documents)
+        return DocumentFixture(fs, root, settings, metadata, favorites, reconciliation, documents)
     }
 
     private class DocumentFixture(
@@ -224,6 +271,7 @@ class DocumentRepositoryTest {
         val root: Path,
         val settings: InMemorySettingsRepository,
         val metadata: InMemoryNoteMetadataRepository,
+        val favorites: InMemoryFavoritesRepository,
         val reconciliation: MetadataReconciliationState,
         val documents: DocumentRepository,
     ) {

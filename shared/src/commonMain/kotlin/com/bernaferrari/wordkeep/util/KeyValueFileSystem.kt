@@ -348,6 +348,7 @@ internal class KeyValueFileSystem(
         try {
             val current = readStrictIndex()
             val (updated, blobsToDelete) = transform(current)
+            if (updated === current) return
             val revised = updated.copy(revision = current.revision + 1L)
             verifyLockOwnership()
             writeIndex(revised)
@@ -493,6 +494,11 @@ internal class KeyValueFileSystem(
         val entry = index.files[normalized] ?: throw FileNotFoundException("No such file: $file")
         val raw = strictGetString(entry.blobKey) ?: throw FileNotFoundException("Missing blob for file: $file")
         return Buffer().apply { write(decodeBlob(raw, file)) }
+    }
+
+    /** Commits a complete UTF-8 file with one index update while the caller holds the note lock. */
+    fun writeUtf8Atomically(file: Path, content: String) {
+        writeFileBytes(file, content.encodeToByteArray(), mustCreate = false, append = false)
     }
 
     override fun sink(file: Path, mustCreate: Boolean): Sink {

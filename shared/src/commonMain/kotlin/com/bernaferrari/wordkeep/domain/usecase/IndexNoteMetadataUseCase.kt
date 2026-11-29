@@ -1,13 +1,17 @@
 package com.bernaferrari.wordkeep.domain.usecase
 
+import com.bernaferrari.wordkeep.data.repository.DocumentRenameRecovery
+import com.bernaferrari.wordkeep.data.repository.noteFileMutations
 import com.bernaferrari.wordkeep.domain.model.isNoteFileName
 import com.bernaferrari.wordkeep.domain.repository.IFileRepository
 import com.bernaferrari.wordkeep.domain.repository.INoteMetadataRepository
 import com.bernaferrari.wordkeep.domain.repository.MetadataReconciliationState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okio.Path
 import okio.Path.Companion.toPath
 import org.koin.core.annotation.Single
@@ -19,11 +23,13 @@ class IndexNoteMetadataUseCase(
     private val fileRepository: IFileRepository,
     private val metadataRepository: INoteMetadataRepository,
     private val reconciliationState: MetadataReconciliationState,
+    private val renameRecovery: DocumentRenameRecovery? = null,
 ) {
     private val mutex = Mutex()
     private var lastScan: Pair<Path, TimeSource.Monotonic.ValueTimeMark>? = null
 
     suspend operator fun invoke(root: Path) = mutex.withLock {
+        val protectedPaths = renameRecovery?.recoverBeforeIndexing().orEmpty()
         val pending = reconciliationState.snapshot()
         val previous = lastScan
         if (!pending.hasPendingWork && previous?.first == root && previous.second.elapsedNow() < 10.seconds) {
@@ -46,6 +52,7 @@ class IndexNoteMetadataUseCase(
 
         for (file in files) {
             val path = file.path.toString()
+            if (path in protectedPaths) continue
             val dirty = path in pending.dirtyPaths
             if (!dirty && existing[path]?.updatedAt == file.lastModified) continue
 
@@ -77,26 +84,36 @@ class IndexNoteMetadataUseCase(
             return@withLock
         }
 
-        for (path in existing.keys - indexed) {
-            val file = path.toPath()
-            val relative = runCatching { file.relativeTo(root) }.getOrNull() ?: continue
-            if (relative.segments.isEmpty() || relative.segments.any { it == ".." || it.startsWith(".") }) continue
-            if (fileRepository.isMissing(file)) {
-                try {
-                    metadataRepository.deleteByPath(path)
-                    if (path in pending.dirtyPaths) reconciledPaths += path
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    if (path in pending.dirtyPaths) skippedDirtyFile = true
-                    anyFailure = true
-                    reconciliationState.markFullScanNeeded()
+        // A rename can start during the scan. Protect the prune so it cannot remove
+        // the old row while a failed rename still needs it for recovery.
+        val stillProtected = withContext(Dispatchers.Default) {
+            noteFileMutations.withLock {
+                val currentProtected = renameRecovery?.recoverLocked().orEmpty()
+                val allProtected = protectedPaths + currentProtected
+                for (path in existing.keys - indexed - allProtected) {
+                    val file = path.toPath()
+                    val relative = runCatching { file.relativeTo(root) }.getOrNull() ?: continue
+                    if (relative.segments.isEmpty() || relative.segments.any { it == ".." || it.startsWith(".") }) continue
+                    if (fileRepository.isMissing(file)) {
+                        try {
+                            metadataRepository.deleteByPath(path)
+                            if (path in pending.dirtyPaths) reconciledPaths += path
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            if (path in pending.dirtyPaths) skippedDirtyFile = true
+                            anyFailure = true
+                            reconciliationState.markFullScanNeeded()
+                        }
+                    }
                 }
+
+                allProtected
             }
         }
 
         for (path in pending.dirtyPaths) {
-            if (path in indexed || path in existing.keys) continue
+            if (path in indexed || path in existing.keys || path in stillProtected) continue
             val file = path.toPath()
             val relative = runCatching { file.relativeTo(root) }.getOrNull() ?: continue
             if (relative.segments.isEmpty() || relative.segments.any { it == ".." || it.startsWith(".") }) continue
