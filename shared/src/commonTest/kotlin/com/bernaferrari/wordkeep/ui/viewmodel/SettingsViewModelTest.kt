@@ -149,20 +149,18 @@ class SettingsViewModelTest {
         // so settings must not flip.
         fs.createDirectories("/shared".toPath())
         fs.write("/shared/Markor".toPath()) { writeUtf8("not a directory") }
+        var result: Boolean? = null
         val previousNotebook = settings.getNotebookDirectory.first()
-        viewModel.switchStorageMode(true)
-        advanceUntilIdle()
-        // Give the (real-thread) filesystem work time to finish — nothing must flip.
-        pumpRealTime()
-
+        viewModel.switchStorageMode(true) { result = it }
+        awaitCondition { result == false }
         assertEquals(false, settings.isExternalStorageEnabled.first(), "must not flip when target is not a directory")
         assertEquals(previousNotebook, settings.getNotebookDirectory.first())
 
         // Once the path is free, switching creates the directory and paths normalize cleanly.
         fs.delete("/shared/Markor".toPath())
-        viewModel.switchStorageMode(true)
+        viewModel.switchStorageMode(true) { result = it }
         advanceUntilIdle()
-        awaitCondition { settings.isExternalStorageEnabled.first() }
+        awaitCondition { result == true }
 
         assertEquals(true, settings.isExternalStorageEnabled.first())
         awaitCondition { settings.getTodoFilePath.first() == "/shared/Markor/todo.txt" }

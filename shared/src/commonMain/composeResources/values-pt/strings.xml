@@ -213,4 +213,9 @@
     <string name="share_as_markdown_label">Partilhar como Markdown</string>
     <string name="share_note_with_images">Partilhar nota com imagens</string>
     <string name="select_all">Selecionar tudo</string>
+    <string name="trash_entries_skipped">Alguns itens ficaram no lixo porque não foi possível verificá-los ou removê-los (%1$d).</string>
+    <string name="show_formatting">Mostrar mais opções de formatação</string>
+    <string name="hide_formatting">Ocultar opções adicionais de formatação</string>
+    <string name="switch_notebook_storage">Mudar de caderno</string>
+    <string name="switch_notebook_storage_description">Abra o caderno em %1$s. O seu caderno atual está em %2$s.</string>
 </resources>

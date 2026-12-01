@@ -77,9 +77,30 @@ class FileRepositoryTest {
         assertFalse(fixture.fs.exists(firstTrash))
         assertTrue(fixture.fs.exists(secondTrash))
 
-        assertTrue(fixture.files.emptyTrash())
+        assertEquals(listOf(secondTrash), fixture.files.emptyTrash().deletedPaths)
         assertEquals(emptyList(), fixture.files.listTrash())
         assertFalse(fixture.fs.exists(secondTrash))
+    }
+
+    @Test
+    fun emptyTrash_deletesOnlyVerifiedEntriesAndReportsSkippedOnes() = runTest {
+        val fixture = fileFixture()
+        val valid = assertNotNull(fixture.files.moveToTrash(fixture.write("valid.md", "valid")))
+        val malformed = assertNotNull(fixture.files.moveToTrash(fixture.write("malformed.md", "keep")))
+        val extra = assertNotNull(malformed.parent?.parent) / "extra.md"
+        val unrelated = fixture.files.getTrashPath() / "external.md"
+        fixture.fs.write(extra) { writeUtf8("extra") }
+        fixture.fs.write(unrelated) { writeUtf8("external") }
+
+        assertEquals(listOf(valid), fixture.files.listTrash().map { it.path })
+        val result = fixture.files.emptyTrash()
+
+        assertEquals(listOf(valid), result.deletedPaths)
+        assertEquals(2, result.skipped)
+        assertFalse(fixture.fs.exists(valid))
+        assertEquals("keep", fixture.read(malformed))
+        assertEquals("extra", fixture.read(extra))
+        assertEquals("external", fixture.read(unrelated))
     }
 
     @Test

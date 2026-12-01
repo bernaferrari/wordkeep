@@ -1,5 +1,6 @@
 package com.bernaferrari.wordkeep.ui.screens.editor
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,16 +31,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
@@ -70,8 +77,8 @@ internal fun EditorTab(
     editable: Boolean,
     surfaceColor: Color,
     noteAccentColor: Color?,
+    scrollState: ScrollState,
     isFocusMode: Boolean = false,
-    focusRequestNonce: Int = 0,
     enableSharedElements: Boolean = true,
     autoFocusOnStart: Boolean = false,
     onAutoFocusConsumed: () -> Unit = {},
@@ -88,7 +95,7 @@ internal fun EditorTab(
             accentColorOverride = noteAccentColor
         )
     }
-    val editorScrollState = rememberScrollState()
+    val focusManager = LocalFocusManager.current
     val focusRequester = remember(filePath) { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     var didAutoFocus by remember(filePath) { mutableStateOf(false) }
@@ -142,209 +149,202 @@ internal fun EditorTab(
         }
     }
 
-    LaunchedEffect(focusRequestNonce) {
-        if (focusRequestNonce > 0) {
-            focusRequester.requestFocus()
-            keyboardController?.show()
-        }
-    }
-
-    SharedElementContainer(
-        key = SharedTransitionKeys.fileCard(filePath),
-        isSource = false,
-        useSharedBounds = true,
-        enabled = enableSharedElements,
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = if (showLineNumbers) 0.dp else MarkorTheme.spacing.large,
+                end = MarkorTheme.spacing.medium,
+                top = MarkorTheme.spacing.small,
+                bottom = MarkorTheme.spacing.medium
+            )
     ) {
-        BoxWithConstraints(
+        val bodyMinHeight = (maxHeight - 88.dp).coerceAtLeast(220.dp)
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(
-                    start = MarkorTheme.spacing.large,
-                    end = MarkorTheme.spacing.large,
-                    bottom = MarkorTheme.spacing.large
-                )
-                .background(
-                    surfaceColor,
-                    MaterialTheme.shapes.large
-                )
-                .padding(
-                    start = if (showLineNumbers) 0.dp else MarkorTheme.spacing.large,
-                    end = MarkorTheme.spacing.medium,
-                    top = MarkorTheme.spacing.small,
-                    bottom = MarkorTheme.spacing.medium
-                )
+                .verticalScroll(scrollState)
         ) {
-            val bodyMinHeight = (maxHeight - 88.dp).coerceAtLeast(220.dp)
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(editorScrollState)
+            SharedElementContainer(
+                key = SharedTransitionKeys.fileTitle(filePath),
+                isSource = false,
+                enabled = enableSharedElements,
             ) {
-                SharedElementContainer(
-                    key = SharedTransitionKeys.fileTitle(filePath),
-                    isSource = false,
-                    enabled = enableSharedElements,
-                ) {
-                    BasicTextField(
-                        value = title,
-                        enabled = editable,
-                        onValueChange = onTitleChange,
-                        singleLine = true,
-                        textStyle = titleTextStyle.copy(color = markdownPalette.body),
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
+                BasicTextField(
+                    value = title,
+                    enabled = editable,
+                    onValueChange = onTitleChange,
+                    singleLine = true,
+                    textStyle = titleTextStyle.copy(color = markdownPalette.body),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            onTitleCommit()
+                            focusRequester.requestFocus()
+                            keyboardController?.show()
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = if (showLineNumbers) lineNumberGutterWidth + MarkorTheme.spacing.medium else 0.dp,
+                            top = MarkorTheme.spacing.small,
+                            bottom = MarkorTheme.spacing.small
+                        )
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.Tab &&
+                                !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed
+                            ) {
+                                focusManager.moveFocus(if (event.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
+                                return@onPreviewKeyEvent true
+                            }
+                            if (event.type == KeyEventType.KeyDown &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                            ) {
                                 onTitleCommit()
                                 focusRequester.requestFocus()
                                 keyboardController?.show()
+                                true
+                            } else {
+                                false
                             }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = if (showLineNumbers) lineNumberGutterWidth + MarkorTheme.spacing.medium else 0.dp,
-                                top = MarkorTheme.spacing.small,
-                                bottom = MarkorTheme.spacing.small
-                            )
-                            .onPreviewKeyEvent { event ->
-                                if (event.type == KeyEventType.KeyDown &&
-                                    (event.key == Key.Enter || event.key == Key.NumPadEnter)
-                                ) {
-                                    onTitleCommit()
-                                    focusRequester.requestFocus()
-                                    keyboardController?.show()
-                                    true
-                                } else {
-                                    false
-                                }
-                            },
-                        decorationBox = { innerTextField ->
-                            Box {
-                                if (title.isBlank()) {
-                                    Text(
-                                        text = "Title",
-                                        style = titleTextStyle,
-                                        color = markdownPalette.subtle
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        }
-                    )
-                }
-                HorizontalDivider(
-                    modifier = Modifier.padding(
-                        start = if (showLineNumbers) lineNumberGutterWidth + MarkorTheme.spacing.medium else 0.dp,
-                        end = MarkorTheme.spacing.extraSmall,
-                        top = MarkorTheme.spacing.extraSmall,
-                        bottom = MarkorTheme.spacing.medium
-                    ),
-                    color = markdownPalette.accent.copy(alpha = 0.36f)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth(),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    if (showLineNumbers) {
-                        val lineNumberBackground = darkenColor(surfaceColor, 0.90f)
-                        val density = LocalDensity.current
-                        val editorLineHeightPx = with(density) { editorLineHeight.toPx() }
-                        Column(
-                            modifier = Modifier
-                                .width(lineNumberGutterWidth)
-                                .fillMaxHeight()
-                                .heightIn(min = bodyMinHeight)
-                                .background(
-                                    lineNumberBackground,
-                                    RoundedCornerShape(
-                                        topStart = 0.dp,
-                                        topEnd = 12.dp,
-                                        bottomStart = 0.dp,
-                                        bottomEnd = 12.dp
-                                    )
+                        },
+                    decorationBox = { innerTextField ->
+                        Box {
+                            if (title.isBlank()) {
+                                Text(
+                                    text = "Title",
+                                    style = titleTextStyle,
+                                    color = markdownPalette.subtle
                                 )
-                                .padding(end = MarkorTheme.spacing.small)
-                        ) {
-                            lineNumberMetadata.forEachIndexed { index, line ->
-                                val gutterLineHeightPx = if (line.lineHeightPx > 0f) {
-                                    line.lineHeightPx
+                            }
+                            innerTextField()
+                        }
+                    }
+                )
+            }
+            HorizontalDivider(
+                modifier = Modifier.padding(
+                    start = if (showLineNumbers) lineNumberGutterWidth + MarkorTheme.spacing.medium else 0.dp,
+                    end = MarkorTheme.spacing.extraSmall,
+                    top = MarkorTheme.spacing.extraSmall,
+                    bottom = MarkorTheme.spacing.medium
+                ),
+                color = markdownPalette.accent.copy(alpha = 0.36f)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                if (showLineNumbers) {
+                    val lineNumberBackground = darkenColor(surfaceColor, 0.90f)
+                    val density = LocalDensity.current
+                    val editorLineHeightPx = with(density) { editorLineHeight.toPx() }
+                    Column(
+                        modifier = Modifier
+                            .width(lineNumberGutterWidth)
+                            .fillMaxHeight()
+                            .heightIn(min = bodyMinHeight)
+                            .background(
+                                lineNumberBackground,
+                                RoundedCornerShape(
+                                    topStart = 0.dp,
+                                    topEnd = 12.dp,
+                                    bottomStart = 0.dp,
+                                    bottomEnd = 12.dp
+                                )
+                            )
+                            .padding(end = MarkorTheme.spacing.small)
+                    ) {
+                        lineNumberMetadata.forEachIndexed { index, line ->
+                            val gutterLineHeightPx = if (line.lineHeightPx > 0f) {
+                                line.lineHeightPx
+                            } else {
+                                editorLineHeightPx
+                            }
+                            val gutterLineHeightDp = with(density) { gutterLineHeightPx.toDp() }
+                            val lineAlpha = if (isFocusMode && line.number != null) {
+                                calculateParagraphAlpha(line.number - 1, currentLineIndex, true)
+                            } else {
+                                1f
+                            }
+                            val numberLineStyle = editorTextStyle.copy(
+                                fontSize = editorFontSize.sp,
+                                color = if (line.number == null) {
+                                    Color.Transparent
                                 } else {
-                                    editorLineHeightPx
-                                }
-                                val gutterLineHeightDp = with(density) { gutterLineHeightPx.toDp() }
-                                val lineAlpha = if (isFocusMode && line.number != null) {
-                                    calculateParagraphAlpha(line.number - 1, currentLineIndex, true)
-                                } else {
-                                    1f
-                                }
-                                val numberLineStyle = editorTextStyle.copy(
-                                    fontSize = editorFontSize.sp,
-                                    color = if (line.number == null) {
-                                        Color.Transparent
-                                    } else {
-                                        markdownPalette.subtle.copy(alpha = lineAlpha)
-                                    },
+                                    markdownPalette.subtle.copy(alpha = lineAlpha)
+                                },
+                                textAlign = TextAlign.End
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(gutterLineHeightDp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = line.number?.toString().orEmpty(),
+                                    style = numberLineStyle,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .fillMaxWidth(),
                                     textAlign = TextAlign.End
                                 )
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(gutterLineHeightDp),
-                                    contentAlignment = Alignment.CenterEnd
-                                ) {
-                                    Text(
-                                        text = line.number?.toString().orEmpty(),
-                                        style = numberLineStyle,
-                                        maxLines = 1,
-                                        modifier = Modifier
-                                            .fillMaxWidth(),
-                                        textAlign = TextAlign.End
-                                    )
-                                }
                             }
                         }
                     }
-                    BasicTextField(
-                        value = content,
-                        enabled = editable,
-                        onValueChange = onContentChange,
-                        textStyle = editorTextStyle,
-                        cursorBrush = SolidColor(markdownPalette.accent),
-                        visualTransformation = markdownTransform,
-                        onTextLayout = { layoutResult ->
-                            if (showLineNumbers) {
-                                val updated = buildWrappedLineNumberMetadata(
-                                    text = content.text,
-                                    layoutResult = layoutResult
-                                )
-                                if (updated != lineNumberMetadata) {
-                                    lineNumberMetadata = updated
+                }
+                BasicTextField(
+                    value = content,
+                    enabled = editable,
+                    onValueChange = onContentChange,
+                    textStyle = editorTextStyle,
+                    cursorBrush = SolidColor(markdownPalette.accent),
+                    visualTransformation = markdownTransform,
+                    onTextLayout = { layoutResult ->
+                        if (showLineNumbers) {
+                            val updated = buildWrappedLineNumberMetadata(
+                                text = content.text,
+                                layoutResult = layoutResult
+                            )
+                            if (updated != lineNumberMetadata) {
+                                lineNumberMetadata = updated
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .padding(start = if (showLineNumbers) MarkorTheme.spacing.medium else 0.dp)
+                        .weight(1f)
+                        .then(if (wordWrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))
+                        .focusRequester(focusRequester)
+                        .heightIn(min = bodyMinHeight)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.Tab &&
+                                !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed
+                            ) {
+                                if (event.isShiftPressed) {
+                                    focusManager.moveFocus(FocusDirection.Previous)
+                                } else {
+                                    onContentChange(insertAtCursor(content, "\t", ""))
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            if (autoFormat && event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter)) {
+                                if (handleSmartEnter(content, onContentChange)) {
+                                    return@onPreviewKeyEvent true
                                 }
                             }
+                            false
                         },
-                        modifier = Modifier
-                            .padding(start = if (showLineNumbers) MarkorTheme.spacing.medium else 0.dp)
-                            .weight(1f)
-                            .then(if (wordWrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))
-                            .focusRequester(focusRequester)
-                            .heightIn(min = bodyMinHeight)
-                            .onPreviewKeyEvent { event ->
-                                if (autoFormat && event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter)) {
-                                    if (handleSmartEnter(content, onContentChange)) {
-                                        return@onPreviewKeyEvent true
-                                    }
-                                }
-                                false
-                            },
-                        singleLine = false,
-                    )
-                }
+                    singleLine = false,
+                )
             }
         }
     }

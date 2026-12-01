@@ -96,14 +96,15 @@ internal fun EditorTopBar(
             Spacer(modifier = Modifier.width(4.dp))
 
             IconButton(
-                onClick = onShowColorSheet,
+                onClick = onUndo,
+                enabled = canUndo,
                 shape = MaterialTheme.shapes.medium,
                 colors = IconButtonDefaults.iconButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             ) {
-                Icon(MaterialSymbols.Filled.Palette, contentDescription = stringResource(Res.string.color))
+                Icon(MaterialSymbols.AutoMirrored.Filled.Undo, contentDescription = stringResource(Res.string.undo))
             }
 
             Spacer(modifier = Modifier.width(4.dp))
@@ -139,13 +140,12 @@ internal fun EditorTopBar(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.undo)) },
-                        leadingIcon = { Icon(MaterialSymbols.AutoMirrored.Filled.Undo, null) },
+                        text = { Text(stringResource(Res.string.color)) },
+                        leadingIcon = { Icon(MaterialSymbols.Filled.Palette, null) },
                         onClick = {
-                            onUndo()
                             showOverflowMenu = false
+                            onShowColorSheet()
                         },
-                        enabled = canUndo,
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(Res.string.redo)) },

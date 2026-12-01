@@ -183,4 +183,18 @@ internal class AppSettings(private val dataStore: DataStore<Preferences>) {
             prefs[PrefsKeys.IS_EXTERNAL_STORAGE_ENABLED] = value
         }
     }
+
+    suspend fun setNotebookStorage(
+        isExternal: Boolean,
+        directory: String,
+        todoPath: String,
+        quickNotePath: String,
+    ) {
+        dataStore.edit { prefs ->
+            prefs[PrefsKeys.IS_EXTERNAL_STORAGE_ENABLED] = isExternal
+            prefs[PrefsKeys.NOTEBOOK_DIRECTORY] = directory
+            prefs[PrefsKeys.TODO_FILE_PATH] = todoPath
+            prefs[PrefsKeys.QUICKNOTE_PATH] = quickNotePath
+        }
+    }
 }

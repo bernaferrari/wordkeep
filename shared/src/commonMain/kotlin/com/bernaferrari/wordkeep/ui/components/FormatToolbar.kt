@@ -2,6 +2,7 @@ package com.bernaferrari.wordkeep.ui.components
 
 import com.bernaferrari.wordkeep.ui.icons.MaterialSymbols
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -27,15 +29,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import markor.shared.generated.resources.Res
 import markor.shared.generated.resources.bold
+import markor.shared.generated.resources.hide_formatting
+import markor.shared.generated.resources.show_formatting
 import markor.shared.generated.resources.strikethrough_label
 import markor.shared.generated.resources.quote_label
 import markor.shared.generated.resources.link
@@ -61,6 +71,7 @@ enum class EditorAction {
 fun FormatToolbar(
     onAction: (EditorAction) -> Unit
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val bottomInset = WindowInsets.navigationBars
         .union(WindowInsets.ime)
         .asPaddingValues()
@@ -113,75 +124,82 @@ fun FormatToolbar(
                         fontWeight = FontWeight.SemiBold
                     )
                     ExpressiveActionButton(
-                        icon = MaterialSymbols.Filled.FormatStrikethrough,
-                        description = stringResource(Res.string.strikethrough_label),
-                        action = EditorAction.STRIKETHROUGH,
-                        onAction = onAction
-                    )
-                    ExpressiveActionButton(
                         icon = MaterialSymbols.Filled.Link,
                         description = stringResource(Res.string.link),
                         action = EditorAction.LINK,
                         onAction = onAction
                     )
+                    IconButton(onClick = { expanded = !expanded }) {
+                        Icon(
+                            if (expanded) MaterialSymbols.Filled.ExpandLess else MaterialSymbols.Filled.ExpandMore,
+                            contentDescription = stringResource(if (expanded) Res.string.hide_formatting else Res.string.show_formatting),
+                        )
+                    }
                 }
 
-                // Secondary actions: block-level formatting, compact.
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CompactActionButton(
-                        MaterialSymbols.Filled.Title,
-                        stringResource(Res.string.heading),
-                        onAction,
-                        EditorAction.HEADER
-                    )
-                    CompactActionButton(
-                        MaterialSymbols.AutoMirrored.Filled.FormatListBulleted,
-                        stringResource(Res.string.bullet_list_label),
-                        onAction,
-                        EditorAction.LIST_BULLET
-                    )
-                    CompactActionButton(
-                        MaterialSymbols.Filled.FormatListNumbered,
-                        stringResource(Res.string.numbered_list_label),
-                        onAction,
-                        EditorAction.LIST_NUMBERED
-                    )
-                    CompactActionButton(
-                        MaterialSymbols.Filled.CheckBox,
-                        stringResource(Res.string.task_list),
-                        onAction,
-                        EditorAction.LIST_TASK
-                    )
-                    CompactActionButton(
-                        MaterialSymbols.Filled.FormatQuote,
-                        stringResource(Res.string.quote_label),
-                        onAction,
-                        EditorAction.QUOTE
-                    )
-                    CompactActionButton(
-                        MaterialSymbols.Filled.Code,
-                        stringResource(Res.string.code),
-                        onAction,
-                        EditorAction.CODE
-                    )
-                    CompactActionButton(
-                        MaterialSymbols.Filled.Image,
-                        stringResource(Res.string.image_label),
-                        onAction,
-                        EditorAction.IMAGE
-                    )
-                    CompactActionButton(
-                        MaterialSymbols.Filled.Remove,
-                        stringResource(Res.string.horizontal_rule),
-                        onAction,
-                        EditorAction.HORIZONTAL_RULE
-                    )
+                AnimatedVisibility(visible = expanded) {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CompactActionButton(
+                            icon = MaterialSymbols.Filled.FormatStrikethrough,
+                            description = stringResource(Res.string.strikethrough_label),
+                            action = EditorAction.STRIKETHROUGH,
+                            onAction = onAction
+                        )
+                        CompactActionButton(
+                            MaterialSymbols.Filled.Title,
+                            stringResource(Res.string.heading),
+                            onAction,
+                            EditorAction.HEADER
+                        )
+                        CompactActionButton(
+                            MaterialSymbols.AutoMirrored.Filled.FormatListBulleted,
+                            stringResource(Res.string.bullet_list_label),
+                            onAction,
+                            EditorAction.LIST_BULLET
+                        )
+                        CompactActionButton(
+                            MaterialSymbols.Filled.FormatListNumbered,
+                            stringResource(Res.string.numbered_list_label),
+                            onAction,
+                            EditorAction.LIST_NUMBERED
+                        )
+                        CompactActionButton(
+                            MaterialSymbols.Filled.CheckBox,
+                            stringResource(Res.string.task_list),
+                            onAction,
+                            EditorAction.LIST_TASK
+                        )
+                        CompactActionButton(
+                            MaterialSymbols.Filled.FormatQuote,
+                            stringResource(Res.string.quote_label),
+                            onAction,
+                            EditorAction.QUOTE
+                        )
+                        CompactActionButton(
+                            MaterialSymbols.Filled.Code,
+                            stringResource(Res.string.code),
+                            onAction,
+                            EditorAction.CODE
+                        )
+                        CompactActionButton(
+                            MaterialSymbols.Filled.Image,
+                            stringResource(Res.string.image_label),
+                            onAction,
+                            EditorAction.IMAGE
+                        )
+                        CompactActionButton(
+                            MaterialSymbols.Filled.Remove,
+                            stringResource(Res.string.horizontal_rule),
+                            onAction,
+                            EditorAction.HORIZONTAL_RULE
+                        )
+                    }
                 }
             }
         }
@@ -217,6 +235,7 @@ private fun ExpressiveActionButton(
         when {
             symbol != null -> Text(
                 text = symbol,
+                modifier = Modifier.semantics { contentDescription = description },
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = fontWeight,
                     fontStyle = fontStyle
@@ -250,7 +269,7 @@ private fun CompactActionButton(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant
         ),
-        modifier = Modifier.size(40.dp)
+        modifier = Modifier.size(48.dp)
     ) {
         Icon(icon, description, modifier = Modifier.size(20.dp))
     }

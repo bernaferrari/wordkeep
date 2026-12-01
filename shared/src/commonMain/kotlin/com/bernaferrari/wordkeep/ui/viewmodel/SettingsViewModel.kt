@@ -7,6 +7,7 @@ import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
 import com.bernaferrari.wordkeep.domain.repository.IFileRepository
 import com.bernaferrari.wordkeep.ui.theme.ThemePaletteOption
 import com.bernaferrari.wordkeep.ui.theme.resolveThemePalette
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -144,25 +145,34 @@ class SettingsViewModel(
         }
     }
 
-    fun switchStorageMode(useSharedStorage: Boolean) {
+    fun storageDestination(useSharedStorage: Boolean): String =
+        if (useSharedStorage) sharedNotebookPath else privateNotebookPath
+
+    fun switchStorageMode(useSharedStorage: Boolean, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
-            storageMutex.withLock {
-                val notebookDir = if (useSharedStorage) sharedNotebookPath else privateNotebookPath
-                val notebookPath = notebookDir.toPath()
-                val parent = notebookPath.parent ?: notebookPath
+            val switched = storageMutex.withLock {
+                try {
+                    val notebookPath = storageDestination(useSharedStorage).toPath()
+                    if (fileRepository.isMissing(notebookPath)) {
+                        val parent = notebookPath.parent ?: return@withLock false
+                        fileRepository.createDirectory(parent, notebookPath.name)
+                    }
+                    if (!fileRepository.isDirectory(notebookPath)) return@withLock false
 
-                // Ensure the target notebook directory exists BEFORE flipping settings —
-                // abort without changing anything if it cannot be created.
-                if (fileRepository.getFileInfo(notebookPath) == null) {
-                    fileRepository.createDirectory(parent, notebookPath.name)
+                    settingsRepository.setNotebookStorage(
+                        isExternal = useSharedStorage,
+                        directory = notebookPath.toString(),
+                        todoPath = (notebookPath / "todo.txt").toString(),
+                        quickNotePath = (notebookPath / "quicknote.md").toString(),
+                    )
+                    true
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    false
                 }
-                if (fileRepository.getFileInfo(notebookPath)?.isDirectory != true) return@launch
-
-                settingsRepository.setExternalStorageEnabled(useSharedStorage)
-                settingsRepository.setNotebookDirectory(notebookDir)
-                settingsRepository.setTodoFilePath((notebookPath / "todo.txt").toString())
-                settingsRepository.setQuickNoteFilePath((notebookPath / "quicknote.md").toString())
             }
+            onResult(switched)
         }
     }
 

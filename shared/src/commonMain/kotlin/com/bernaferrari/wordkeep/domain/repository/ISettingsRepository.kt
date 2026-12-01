@@ -32,4 +32,16 @@ interface ISettingsRepository {
     suspend fun setTodoFilePath(value: String)
     suspend fun setAppTheme(value: String)
     suspend fun setExternalStorageEnabled(value: Boolean)
+
+    suspend fun setNotebookStorage(
+        isExternal: Boolean,
+        directory: String,
+        todoPath: String,
+        quickNotePath: String,
+    ) {
+        setExternalStorageEnabled(isExternal)
+        setNotebookDirectory(directory)
+        setTodoFilePath(todoPath)
+        setQuickNoteFilePath(quickNotePath)
+    }
 }

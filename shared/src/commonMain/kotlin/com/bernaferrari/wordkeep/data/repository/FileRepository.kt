@@ -1,6 +1,7 @@
 package com.bernaferrari.wordkeep.data.repository
 
 import com.bernaferrari.wordkeep.domain.model.isNoteFileName
+import com.bernaferrari.wordkeep.domain.repository.EmptyTrashResult
 import com.bernaferrari.wordkeep.domain.repository.FileInfo
 import org.koin.core.annotation.Named
 import kotlinx.coroutines.sync.withLock
@@ -8,6 +9,8 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import com.bernaferrari.wordkeep.domain.repository.IFileRepository
 import com.bernaferrari.wordkeep.domain.repository.ISettingsRepository
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -193,28 +196,21 @@ class FileRepository(
         }
 
     override suspend fun deleteTrashEntry(path: Path): Boolean = withContext(Dispatchers.Default) {
-        noteFileMutations.withLock {
-            val trash = getTrashPath().normalized()
-            // Only well-formed trash entries may be deleted — never fall back to deleting a live path.
-            if (path != path.normalized()) return@withLock false
-            val entry = trashEntry(trash, path) ?: return@withLock false
-            if (originalTrashPath(trash, path) == null) return@withLock false
-            if (fileSystem.metadataOrNull(path) == null) return@withLock false
-            // Malformed/multi-item wrappers must never wipe siblings: anything beyond
-            // exactly {item/, original-path} at the wrapper root rejects the operation.
-            if (!isWellFormedTrashWrapper(entry)) return@withLock false
-            val items = fileSystem.listOrNull(entry / "item") ?: return@withLock false
-            if (items != listOf(path)) return@withLock false
-            try {
-                // Delete only what the trash system verifiably created.
-                fileSystem.deleteRecursively(path, mustExist = true)
-                fileSystem.delete(entry / "original-path", mustExist = true)
-                fileSystem.delete(entry / "item", mustExist = false)
-                fileSystem.delete(entry, mustExist = false)
-                true
-            } catch (e: IOException) {
-                false
-            }
+        noteFileMutations.withLock { deleteTrashEntryLocked(getTrashPath().normalized(), path) }
+    }
+
+    private fun deleteTrashEntryLocked(trash: Path, path: Path): Boolean {
+        if (path != path.normalized()) return false
+        val entry = trashEntry(trash, path) ?: return false
+        return try {
+            if (verifiedTrashItem(trash, entry) != path) return false
+            fileSystem.deleteRecursively(path, mustExist = true)
+            fileSystem.delete(entry / "original-path", mustExist = true)
+            fileSystem.delete(entry / "item", mustExist = false)
+            fileSystem.delete(entry, mustExist = false)
+            true
+        } catch (_: IOException) {
+            false
         }
     }
 
@@ -308,29 +304,59 @@ class FileRepository(
      * deletion could wipe data the trash system did not create.
      */
     private fun isWellFormedTrashWrapper(entry: Path): Boolean {
+        if (fileSystem.metadataOrNull(entry)?.isDirectory != true) return false
         val entries = fileSystem.listOrNull(entry) ?: return false
         return entries.toSet() == setOf(entry / "item", entry / "original-path")
     }
 
-    override suspend fun emptyTrash(): Boolean = withContext(Dispatchers.Default) {
+    @OptIn(ExperimentalUuidApi::class)
+    private fun verifiedTrashItem(trash: Path, entry: Path): Path? {
+        if (Uuid.parseOrNull(entry.name) == null || !isWellFormedTrashWrapper(entry)) return null
+        val item = entry / "item"
+        if (fileSystem.metadataOrNull(item)?.isDirectory != true ||
+            fileSystem.metadataOrNull(entry / "original-path")?.isRegularFile != true
+        ) return null
+        val path = fileSystem.list(item).singleOrNull() ?: return null
+        val metadata = fileSystem.metadataOrNull(path) ?: return null
+        if (!metadata.isRegularFile && !metadata.isDirectory) return null
+        return path.takeIf { originalTrashPath(trash, it) != null }
+    }
+
+    override suspend fun emptyTrash(): EmptyTrashResult = withContext(Dispatchers.Default) {
         noteFileMutations.withLock {
-            try {
-                fileSystem.deleteRecursively(getTrashPath())
-                true
-            } catch (_: IOException) {
-                false
+            val trash = getTrashPath().normalized()
+            if (!fileSystem.exists(trash)) return@withLock EmptyTrashResult(emptyList(), 0)
+            if (!fileSystem.metadata(trash).isDirectory) return@withLock EmptyTrashResult(emptyList(), 1)
+            val deletedPaths = mutableListOf<Path>()
+            var skipped = 0
+            for (entry in fileSystem.list(trash)) {
+                currentCoroutineContext().ensureActive()
+                val path = try {
+                    verifiedTrashItem(trash, entry)
+                } catch (_: IOException) {
+                    null
+                }
+                if (path != null && deleteTrashEntryLocked(trash, path)) {
+                    deletedPaths.add(path)
+                } else {
+                    skipped++
+                }
             }
+            EmptyTrashResult(deletedPaths, skipped)
         }
     }
 
     override suspend fun listTrash(): List<FileInfo> = withContext(Dispatchers.Default) {
         noteFileMutations.withLock {
-            val trash = getTrashPath()
-            fileSystem.listOrNull(trash).orEmpty()
-                .flatMap { entry -> fileSystem.listOrNull(entry / "item").orEmpty() }
-                .mapNotNull { path ->
-                    if (originalTrashPath(trash, path) == null) null
-                    else getFileInfo(path, includePreview = true)
+            val trash = getTrashPath().normalized()
+            if (fileSystem.metadataOrNull(trash)?.isDirectory != true) return@withLock emptyList()
+            fileSystem.list(trash)
+                .mapNotNull { entry ->
+                    try {
+                        verifiedTrashItem(trash, entry)?.let { getFileInfo(it, includePreview = true) }
+                    } catch (_: IOException) {
+                        null
+                    }
                 }
                 .sortedByDescending { it.lastModified }
         }

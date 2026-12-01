@@ -39,9 +39,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -422,15 +424,35 @@ fun FileBrowserContent(
             cachedDisplayedFiles = displayedFiles
         }
     }
-    val visibleFiles =
+    val loadedFiles =
         if (displayedFiles.isEmpty() && isLoading && cachedDisplayedFiles.isNotEmpty()) {
             cachedDisplayedFiles
         } else {
             displayedFiles
         }
 
+    val showNoteGrid = isGridView && filterMode != FileFilterMode.TRASH
+    val (gridFolders, gridNotes) = remember(loadedFiles, showNoteGrid) {
+        if (showNoteGrid) loadedFiles.partition { it.isDirectory } else emptyList<FileInfo>() to emptyList()
+    }
+    val visibleFiles = remember(loadedFiles, gridFolders, gridNotes, showNoteGrid) {
+        if (showNoteGrid) gridFolders + gridNotes else loadedFiles
+    }
+    val reserveNewNoteSpace = !isSelectionMode && filterMode != FileFilterMode.TRASH
+
+    fun openGridFile(file: FileInfo) {
+        if (isSelectionMode) {
+            viewModel.toggleSelection(file.path)
+        } else if (file.isDirectory) {
+            currentPath = file.path.toString()
+        } else {
+            viewModel.recordFileAccess(file.path.toString())
+            onNavigateToEditor(file.path.toString(), false)
+        }
+    }
+
     // Keyboard navigation state
-    var keyboardSelectedIndex by remember { mutableStateOf(-1) }
+    var keyboardSelectedIndex by remember(showNoteGrid, currentPath, filterMode) { mutableStateOf(-1) }
 
     val canNavigateToParent = remember(currentPath, rootPath) {
         val current = normalizePath(currentPath)
@@ -533,7 +555,14 @@ fun FileBrowserContent(
                 }
             }
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize().then(
+                if (reserveNewNoteSpace) {
+                    Modifier.navigationBarsPadding()
+                        .padding(bottom = ButtonDefaults.MediumContainerHeight + 40.dp)
+                } else Modifier,
+            ),
+        ) {
             // M3 Standard: LinearProgressIndicator
             AnimatedVisibility(
                 visible = isLoading || isAwaitingFirstLoad,
@@ -601,15 +630,11 @@ fun FileBrowserContent(
                     // Content is empty during loading (indicator at top)
                 }
             } else if (visibleFiles.isEmpty()) {
-                val shouldOffsetForBottomActions =
-                    !isSelectionMode && filterMode != FileFilterMode.TRASH
-                val emptyStateBottomOffset = if (shouldOffsetForBottomActions) 120.dp else 0.dp
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                        .padding(bottom = emptyStateBottomOffset)
                 ) {
                     when {
                         filterMode == FileFilterMode.FAVORITES && files.isNotEmpty() -> {
@@ -642,20 +667,37 @@ fun FileBrowserContent(
                     }
                 }
             } else {
-                if (isGridView && filterMode != FileFilterMode.TRASH) {
+                if (showNoteGrid) {
                     LazyVerticalStaggeredGrid(
                         columns = StaggeredGridCells.Adaptive(gridMinCellWidthDp.dp),
                         contentPadding = PaddingValues(
                             top = 16.dp,
                             start = 16.dp,
                             end = 16.dp,
-                            bottom = 120.dp
+                            bottom = 16.dp
                         ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalItemSpacing = 12.dp,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(visibleFiles, key = { _, file -> file.path.toString() }) { _, file ->
+                        if (gridFolders.isNotEmpty()) {
+                            item(key = "folders", span = StaggeredGridItemSpan.FullLine) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    itemsIndexed(gridFolders, key = { _, file -> file.path.toString() }) { _, file ->
+                                        FileGridItem(
+                                            file = file,
+                                            isSelected = file.path in selectedFiles,
+                                            selectionMode = isSelectionMode,
+                                            isPinned = false,
+                                            isFavorite = false,
+                                            onClick = { openGridFile(file) },
+                                            onLongClick = { if (!isSelectionMode) viewModel.enterSelectionMode(file.path) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        itemsIndexed(gridNotes, key = { _, file -> file.path.toString() }) { _, file ->
                             val isSelected = selectedFiles.contains(file.path)
                             val isFavorite = favorites.contains(file.path.toString())
                             Box {
@@ -666,18 +708,7 @@ fun FileBrowserContent(
                                     file = file,
                                     isSelected = isSelected,
                                     selectionMode = isSelectionMode,
-                                    onClick = {
-                                        if (isSelectionMode) {
-                                            viewModel.toggleSelection(file.path)
-                                        } else {
-                                            if (file.isDirectory) {
-                                                currentPath = file.path.toString()
-                                            } else {
-                                                viewModel.recordFileAccess(file.path.toString())
-                                                onNavigateToEditor(file.path.toString(), false)
-                                            }
-                                        }
-                                    },
+                                    onClick = { openGridFile(file) },
                                     isPinned = noteMetadataByPath[file.path.toString()]?.pinned == true,
                                     isFavorite = isFavorite,
                                     color = noteMetadataByPath[file.path.toString()]?.color,
@@ -696,7 +727,7 @@ fun FileBrowserContent(
                     LazyColumn(
                         contentPadding = PaddingValues(
                             top = 16.dp,
-                            bottom = 120.dp,
+                            bottom = if (filterMode == FileFilterMode.TRASH && !isSelectionMode) 120.dp else 16.dp,
                             start = 16.dp,
                             end = 16.dp
                         ),

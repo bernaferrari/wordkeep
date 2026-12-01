@@ -22,7 +22,8 @@ internal data class EditorKeyboardShortcutHandlers(
     val onSave: () -> Unit,
     val undoRedo: EditorUndoRedoState,
     val scope: CoroutineScope,
-    val canEditContent: Boolean = true,
+    val canEditContent: Boolean,
+    val canUndoRedo: Boolean,
     val hasConflict: Boolean = false,
 )
 
@@ -46,7 +47,7 @@ internal fun Modifier.editorKeyboardShortcuts(handlers: EditorKeyboardShortcutHa
                     true
                 }
                 Key.Z -> {
-                    if (!handlers.canEditContent) return@onPreviewKeyEvent false
+                    if (!handlers.canUndoRedo) return@onPreviewKeyEvent false
                     val updated = if (event.isShiftPressed) {
                         handlers.undoRedo.redo(handlers.content)
                     } else {
@@ -58,7 +59,7 @@ internal fun Modifier.editorKeyboardShortcuts(handlers: EditorKeyboardShortcutHa
                     true
                 }
                 Key.Y -> {
-                    if (!handlers.canEditContent) return@onPreviewKeyEvent false
+                    if (!handlers.canUndoRedo) return@onPreviewKeyEvent false
                     handlers.undoRedo.redo(handlers.content)?.let { updated ->
                         handlers.onContentChange(updated)
                     }
@@ -98,14 +99,5 @@ internal fun Modifier.editorKeyboardShortcuts(handlers: EditorKeyboardShortcutHa
             }
         }
 
-        if (event.key == Key.Tab && event.type == KeyEventType.KeyDown) {
-            if (!handlers.canEditContent) return@onPreviewKeyEvent false
-            handlers.undoRedo.pushImmediate(handlers.content)
-            handlers.onContentChange(
-                insertAtCursor(handlers.content, "\t", ""),
-            )
-            true
-        } else {
-            false
-        }
+        false
     }

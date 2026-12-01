@@ -18,7 +18,7 @@ interface IFileRepository {
     suspend fun deleteTrashEntry(path: Path): Boolean
     suspend fun moveToTrash(path: Path): Path?
     suspend fun restoreFromTrash(path: Path): Path?
-    suspend fun emptyTrash(): Boolean
+    suspend fun emptyTrash(): EmptyTrashResult
     suspend fun listTrash(): List<FileInfo>
     suspend fun getTrashPath(): Path
     suspend fun renameFile(path: Path, newName: String): Path?
@@ -30,6 +30,8 @@ interface IFileRepository {
     suspend fun isMissing(path: Path): Boolean
     suspend fun readText(path: Path): String?
 }
+
+data class EmptyTrashResult(val deletedPaths: List<Path>, val skipped: Int)
 
 data class FileInfo(
     val path: Path,

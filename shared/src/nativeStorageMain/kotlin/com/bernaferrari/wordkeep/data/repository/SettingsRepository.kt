@@ -42,4 +42,11 @@ internal class SettingsRepository(
     override suspend fun setAppTheme(value: String) = appSettings.setAppTheme(value)
     override suspend fun setExternalStorageEnabled(value: Boolean) =
         appSettings.setExternalStorageEnabled(value)
+
+    override suspend fun setNotebookStorage(
+        isExternal: Boolean,
+        directory: String,
+        todoPath: String,
+        quickNotePath: String,
+    ) = appSettings.setNotebookStorage(isExternal, directory, todoPath, quickNotePath)
 }

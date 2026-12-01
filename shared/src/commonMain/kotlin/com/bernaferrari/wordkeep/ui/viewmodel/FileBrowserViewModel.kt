@@ -73,7 +73,6 @@ class FileBrowserViewModel(
     val isSelectionMode: StateFlow<Boolean> = selectionController.isSelectionMode
     private val operations = FileBrowserOperations(fileRepository, favoritesRepository, noteMetadataRepository, settingsRepository, defaultNotebookPath)
     private val actionController = FileBrowserActionController(
-        fileRepository = fileRepository,
         operations = operations,
         messageManager = messageManager,
         files = _files,

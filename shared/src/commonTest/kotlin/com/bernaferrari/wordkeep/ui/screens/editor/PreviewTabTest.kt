@@ -38,4 +38,14 @@ class PreviewTabTest {
         assertEquals("intro", (blocks.first() as PreviewBlock.Text).content)
         assertEquals("outro", (blocks.last() as PreviewBlock.Text).content)
     }
+
+    @Test
+    fun previewTasks_onlyToggleTheirOwnMarkerAndIgnoreFences() {
+        val source = "# List\r\n- [ ] Same task\r\n```md\r\n- [ ] Example\r\n```\r\n  * [X] Same task"
+        val tasks = buildPreviewBlocks(source, "/Notebook/list.md").filterIsInstance<PreviewBlock.Task>()
+
+        assertEquals(listOf(false, true), tasks.map { it.checked })
+        assertEquals(source.replaceFirst("[ ] Same task", "[x] Same task"), tasks.first().toggleIn(source))
+        assertEquals(source.replaceFirst("[X] Same task", "[ ] Same task"), tasks.last().toggleIn(source))
+    }
 }

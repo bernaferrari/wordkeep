@@ -24,7 +24,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -43,7 +42,7 @@ import com.bernaferrari.wordkeep.ui.components.FormatToolbar
 import com.bernaferrari.wordkeep.ui.components.detectSlashCommand
 import com.bernaferrari.wordkeep.ui.components.parseOutline
 import com.bernaferrari.wordkeep.ui.components.resolveNoteSurfaceColor
-import com.bernaferrari.wordkeep.ui.screens.editor.EditorFlipContent
+import com.bernaferrari.wordkeep.ui.screens.editor.EditorModeContent
 import com.bernaferrari.wordkeep.ui.screens.editor.EditorKeyboardShortcutHandlers
 import com.bernaferrari.wordkeep.ui.screens.editor.EditorOverlays
 import com.bernaferrari.wordkeep.ui.screens.editor.EditorTopBar
@@ -111,7 +110,6 @@ fun EditorScreen(
     val titleInput = if (document == null) com.bernaferrari.wordkeep.data.local.db.titleFromPath(filePath)
     else viewModel.titleInput
     var initialAutoFocusConsumed by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
-    var editorFocusNonce by remember { mutableIntStateOf(0) }
     var isFocusMode by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
 
     var showSearchDialog by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
@@ -194,6 +192,9 @@ fun EditorScreen(
         resolveNoteSurfaceColor(noteColor, colorScheme, fallback = colorScheme.surfaceContainerLow)
     }
 
+    val canUseEditShortcuts = !showSearchDialog && !showExportDialog && !showOutlinePanel &&
+        !showDocumentInfoDialog && !showColorSheet && viewModel.conflictState == null
+
     Scaffold(
         modifier = Modifier
             .nestedScroll(scrollBehavior.nestedScrollConnection)
@@ -208,9 +209,8 @@ fun EditorScreen(
                         onSave = { scope.launch { viewModel.save(commitTitle = true, notifySuccess = true) } },
                         undoRedo = undoRedo,
                         scope = scope,
-                        canEditContent = !isPreviewMode && !showSearchDialog && !showExportDialog &&
-                            !showOutlinePanel && !showDocumentInfoDialog && !showColorSheet &&
-                            viewModel.conflictState == null,
+                        canEditContent = !isPreviewMode && canUseEditShortcuts,
+                        canUndoRedo = canUseEditShortcuts,
                         hasConflict = viewModel.conflictState != null,
                     ),
                 ),
@@ -231,9 +231,9 @@ fun EditorScreen(
             EditorTopBar(
                 scrollBehavior = scrollBehavior,
                 isPreviewMode = isPreviewMode,
-                canUndo = !isPreviewMode && viewModel.conflictState == null && undoRedo.undoStack.isNotEmpty(),
+                canUndo = viewModel.conflictState == null && undoRedo.undoStack.isNotEmpty(),
                 canFindReplace = !isPreviewMode && viewModel.conflictState == null,
-                canRedo = !isPreviewMode && viewModel.conflictState == null && undoRedo.redoStack.isNotEmpty(),
+                canRedo = viewModel.conflictState == null && undoRedo.redoStack.isNotEmpty(),
                 hasOutline = outlineItems.isNotEmpty(),
                 isFocusMode = isFocusMode,
                 isArchived = isArchived,
@@ -321,7 +321,7 @@ fun EditorScreen(
                 return@Box
             }
 
-            EditorFlipContent(
+            EditorModeContent(
                 isPreviewMode = isPreviewMode,
                 activeFilePath = activeFilePath,
                 titleInput = titleInput,
@@ -334,7 +334,7 @@ fun EditorScreen(
                 surfaceColor = editorContentSurfaceColor,
                 noteAccentColor = noteColor?.let(::Color),
                 isFocusMode = isFocusMode,
-                editorFocusNonce = editorFocusNonce,
+                canToggleTasks = viewModel.conflictState == null,
                 // Shared bounds vs. still-visible grid cards crash Lookahead on web/dialog overlay.
                 enableSharedElements = !embeddedInDialog,
                 autoFocusOnStart = openKeyboardOnStart &&
@@ -344,9 +344,12 @@ fun EditorScreen(
                 onTitleChange = { viewModel.titleInput = it },
                 onTitleCommit = { scope.launch { viewModel.save(commitTitle = true) } },
                 onContentChange = { viewModel.updateContent(it, trackTyping = true) },
-                onTapToEdit = {
-                    editorFocusNonce++
-                    isPreviewMode = false
+                onToggleTask = { task ->
+                    val current = viewModel.content
+                    if (viewModel.conflictState == null && current.text == content.text) {
+                        undoRedo.pushImmediate(current)
+                        viewModel.updateContent(current.copy(text = task.toggleIn(current.text)))
+                    }
                 },
             )
 

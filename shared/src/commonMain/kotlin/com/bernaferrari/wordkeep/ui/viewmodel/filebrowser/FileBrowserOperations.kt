@@ -64,7 +64,7 @@ internal class FileBrowserOperations(
 
     suspend fun restoreFromTrash(path: Path): Path? = fileRepository.restoreFromTrash(path)
 
-    suspend fun emptyTrash(): Boolean = fileRepository.emptyTrash()
+    suspend fun emptyTrash() = fileRepository.emptyTrash()
 
     suspend fun createFile(parent: Path, name: String): Path? {
         val created = fileRepository.createFile(parent, name)

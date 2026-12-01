@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,12 +29,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bernaferrari.wordkeep.ui.components.BackHandler
+import com.bernaferrari.wordkeep.ui.components.HandleStoragePermissions
 import com.bernaferrari.wordkeep.ui.components.RenameDialog
 import com.bernaferrari.wordkeep.ui.components.supportsSharedStorageMode
 import com.bernaferrari.wordkeep.ui.icons.MaterialSymbols
@@ -75,6 +79,67 @@ fun SettingsScreen(
         if (!supportsSharedStorage && isExternalStorageEnabled) {
             viewModel.switchStorageMode(useSharedStorage = false)
         }
+    }
+
+    var storageChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var requestStorageAccess by rememberSaveable { mutableStateOf(false) }
+    var switchingStorage by remember { mutableStateOf(false) }
+    var storageError by rememberSaveable { mutableStateOf<String?>(null) }
+    val setupFailed = stringResource(Res.string.storage_setup_failed)
+    val permissionDenied = stringResource(Res.string.storage_permission_denied)
+
+    fun switchStorage(useShared: Boolean) {
+        switchingStorage = true
+        viewModel.switchStorageMode(useShared) { success ->
+            switchingStorage = false
+            if (!success) storageError = setupFailed
+        }
+    }
+
+    HandleStoragePermissions(
+        onRequest = requestStorageAccess,
+        onGranted = {
+            requestStorageAccess = false
+            switchStorage(useShared = true)
+        },
+        onDenied = {
+            requestStorageAccess = false
+            storageError = permissionDenied
+        },
+    )
+
+    storageChoice?.let { useShared ->
+        AlertDialog(
+            onDismissRequest = { storageChoice = null },
+            title = { Text(stringResource(if (useShared) Res.string.shared_storage else Res.string.private_storage)) },
+            text = {
+                Text(
+                    stringResource(
+                        Res.string.switch_notebook_storage_description,
+                        viewModel.storageDestination(useShared),
+                        notebookDirectory.ifBlank { viewModel.storageDestination(isExternalStorageEnabled) },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    storageChoice = null
+                    if (useShared) requestStorageAccess = true else switchStorage(useShared = false)
+                }) { Text(stringResource(Res.string.switch_notebook_storage)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { storageChoice = null }) { Text(stringResource(Res.string.cancel)) }
+            },
+        )
+    }
+    storageError?.let { error ->
+        AlertDialog(
+            onDismissRequest = { storageError = null },
+            text = { Text(error) },
+            confirmButton = {
+                TextButton(onClick = { storageError = null }) { Text(stringResource(Res.string.ok)) }
+            },
+        )
     }
 
     BackHandler(onBack = onNavigateBack)
@@ -202,7 +267,8 @@ fun SettingsScreen(
                     if (supportsSharedStorage) {
                         StorageModeSettingItem(
                             isExternalStorageEnabled = isExternalStorageEnabled,
-                            onSwitchMode = { viewModel.switchStorageMode(it) },
+                            onSwitchMode = { storageChoice = it },
+                            enabled = !requestStorageAccess && !switchingStorage,
                             index = index,
                             itemCount = itemCount
                         )

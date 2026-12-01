@@ -1,14 +1,13 @@
 package com.bernaferrari.wordkeep.ui.viewmodel.filebrowser
 
 import com.bernaferrari.wordkeep.domain.repository.FileInfo
-import com.bernaferrari.wordkeep.domain.repository.IFileRepository
 import com.bernaferrari.wordkeep.ui.components.UserMessageManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import markor.shared.generated.resources.Res
 import markor.shared.generated.resources.deleted_permanently
 import markor.shared.generated.resources.failed_to_delete_permanently
 import markor.shared.generated.resources.failed_to_delete_with_arg
-import markor.shared.generated.resources.failed_to_empty_trash
+import markor.shared.generated.resources.trash_entries_skipped
 import markor.shared.generated.resources.failed_to_empty_trash_with_arg
 import markor.shared.generated.resources.failed_to_move_to_trash
 import markor.shared.generated.resources.failed_to_restore_file
@@ -21,7 +20,6 @@ import okio.Path
 import org.jetbrains.compose.resources.getString
 
 internal class FileBrowserActionController(
-    private val fileRepository: IFileRepository,
     private val operations: FileBrowserOperations,
     private val messageManager: UserMessageManager,
     private val files: MutableStateFlow<List<FileInfo>>,
@@ -78,12 +76,12 @@ internal class FileBrowserActionController(
 
     suspend fun emptyTrash() {
         try {
-            val entries = fileRepository.listTrash()
-            if (operations.emptyTrash()) {
-                entries.forEach { operations.removeTrashMetadata(it.path) }
+            val result = operations.emptyTrash()
+            result.deletedPaths.forEach { operations.removeTrashMetadata(it) }
+            if (result.skipped == 0) {
                 messageManager.success(getString(Res.string.trash_emptied))
             } else {
-                messageManager.error(getString(Res.string.failed_to_empty_trash))
+                messageManager.info(getString(Res.string.trash_entries_skipped, result.skipped))
             }
             loadTrashFiles()
         } catch (e: kotlinx.coroutines.CancellationException) {

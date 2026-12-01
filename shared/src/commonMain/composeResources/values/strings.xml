@@ -313,4 +313,9 @@
     <string name="conflict_overwrite">Overwrite</string>
     <string name="saved_metadata_pending">Saved note (index will sync shortly)</string>
     <string name="storage_setup_failed">Couldn’t set up notebook storage. Check the location and try again.</string>
+    <string name="trash_entries_skipped">Trash items left in place because they couldn’t be verified or removed (%1$d).</string>
+    <string name="show_formatting">Show more formatting</string>
+    <string name="hide_formatting">Hide extra formatting</string>
+    <string name="switch_notebook_storage">Switch notebook</string>
+    <string name="switch_notebook_storage_description">Open the notebook at %1$s. Your current notebook is at %2$s.</string>
 </resources>

@@ -38,6 +38,7 @@ import org.jetbrains.compose.resources.stringResource
 internal fun StorageModeSettingItem(
     isExternalStorageEnabled: Boolean,
     onSwitchMode: (Boolean) -> Unit,
+    enabled: Boolean,
     index: Int,
     itemCount: Int
 ) {
@@ -57,6 +58,7 @@ internal fun StorageModeSettingItem(
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 ToggleButton(
+                    enabled = enabled,
                     checked = !isExternalStorageEnabled,
                     onCheckedChange = { isChecked ->
                         if (isChecked && isExternalStorageEnabled) {
@@ -85,6 +87,7 @@ internal fun StorageModeSettingItem(
                 }
 
                 ToggleButton(
+                    enabled = enabled,
                     checked = isExternalStorageEnabled,
                     onCheckedChange = { isChecked ->
                         if (isChecked && !isExternalStorageEnabled) {

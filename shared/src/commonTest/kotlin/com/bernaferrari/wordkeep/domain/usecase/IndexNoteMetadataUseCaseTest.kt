@@ -154,7 +154,7 @@ private class FakeFileRepository(
     override suspend fun deleteTrashEntry(path: Path): Boolean = false
     override suspend fun moveToTrash(path: Path): Path? = null
     override suspend fun restoreFromTrash(path: Path): Path? = null
-    override suspend fun emptyTrash(): Boolean = false
+    override suspend fun emptyTrash() = com.bernaferrari.wordkeep.domain.repository.EmptyTrashResult(emptyList(), 0)
     override suspend fun listTrash(): List<FileInfo> = emptyList()
     override suspend fun getTrashPath(): Path = "/trash".toPath()
     override suspend fun renameFile(path: Path, newName: String): Path? = null

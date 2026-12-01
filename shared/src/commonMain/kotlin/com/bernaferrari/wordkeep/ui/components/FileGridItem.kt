@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +46,7 @@ import com.bernaferrari.wordkeep.ui.theme.MarkorTheme
 import com.bernaferrari.wordkeep.util.resolveImageUrl
 import okio.Path
 import markor.shared.generated.resources.Res
+import markor.shared.generated.resources.favorite
 import markor.shared.generated.resources.pinned
 import org.jetbrains.compose.resources.stringResource
 
@@ -93,7 +96,7 @@ fun FileGridItem(
     val containerColor = when {
         isSelected -> colorScheme.primaryContainer.copy(alpha = 0.4f)
         color != null -> colorScheme.surfaceContainerLow
-        file.isDirectory -> colorScheme.surface
+        file.isDirectory -> colorScheme.surfaceContainerLow
         else -> colorScheme.surfaceContainer
     }
     val contentSurfaceColor = if (isSelected) containerColor else noteSurfaceColor ?: containerColor
@@ -119,8 +122,8 @@ fun FileGridItem(
     val card = @Composable {
         val cardShape = MaterialTheme.shapes.medium
         Card(
-            modifier = Modifier
-                .fillMaxWidth()
+            modifier = (if (file.isDirectory) Modifier.widthIn(max = 200.dp).heightIn(min = 48.dp)
+                else Modifier.fillMaxWidth())
                 .clip(cardShape)
                 .combinedClickable(
                     onClick = {
@@ -143,7 +146,6 @@ fun FileGridItem(
             ) else null,
         ) {
             val isColorfulNote = !file.isDirectory && noteSurfaceColor != null
-            val showMetaRow = !file.isDirectory && isPinned
             val accentColor = color?.let(::Color) ?: Color.Unspecified
             val contentPadding = if (isColorfulNote) {
                 PaddingValues(
@@ -169,36 +171,14 @@ fun FileGridItem(
                     .background(contentSurfaceColor)
                     .padding(contentPadding)
             } else {
-                Modifier
-                    .fillMaxWidth()
-                    .padding(contentPadding)
+                Modifier.padding(contentPadding)
             }
 
             Column(modifier = contentModifier) {
-                if (showMetaRow) {
-                    // Keep metadata minimal and focused.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isPinned) {
-                            Icon(
-                                imageVector = MaterialSymbols.Filled.PushPin,
-                                contentDescription = stringResource(Res.string.pinned),
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
-
                 if (file.isDirectory) {
                     // Directory Layout
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
                             imageVector = MaterialSymbols.Filled.Folder,
@@ -253,10 +233,10 @@ fun FileGridItem(
                                 color = previewPalette.body
                             )
                         }
-                        if (isFavorite) {
+                        if (isPinned || isFavorite) {
                             Icon(
-                                imageVector = MaterialSymbols.Filled.Star,
-                                contentDescription = null,
+                                imageVector = if (isPinned) MaterialSymbols.Filled.PushPin else MaterialSymbols.Filled.Star,
+                                contentDescription = stringResource(if (isPinned) Res.string.pinned else Res.string.favorite),
                                 tint = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(16.dp),
                             )
