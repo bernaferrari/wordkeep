@@ -1,7 +1,9 @@
 package com.bernaferrari.wordkeep.util
 
+import com.bernaferrari.wordkeep.domain.service.referencedAssetPaths
 import okio.FileSystem
 import okio.Path
+import okio.Path.Companion.toPath
 import kotlin.random.Random
 
 /**
@@ -48,6 +50,17 @@ internal fun noteArchiveBytes(
             val relative = if (pathString.startsWith("$base/")) pathString.removePrefix("$base/") else path.name
             val entryBytes = fs.read(path) { readByteArray() }
             writer.addData("${assetsFolder.name}/$relative", entryBytes)
+        }
+    }
+    val parent = markdownPath.parent ?: ".".toPath()
+    for (relative in referencedAssetPaths(noteBytes.decodeToString())) {
+        if (relative.segments.first() == assetsFolder.name) continue
+        val image = parent / relative
+        val directory = fs.metadata(image.parent!!)
+        if (!directory.isDirectory || directory.symlinkTarget != null) continue
+        val metadata = fs.metadata(image)
+        if (metadata.isRegularFile && metadata.symlinkTarget == null) {
+            writer.addData(relative.toString(), fs.read(image) { readByteArray() })
         }
     }
     return writer.toByteArray()

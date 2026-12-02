@@ -80,7 +80,10 @@ internal fun SegmentedSettingsSection(
 
 @Composable
 internal fun segmentedItemColors(): ListItemColors =
-    ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    ListItemDefaults.segmentedColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        selectedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+    )
 
 @Composable
 internal fun segmentedShapes(index: Int, itemCount: Int): ListItemShapes =
@@ -150,7 +153,7 @@ internal fun SwitchSettingItem(
         trailingContent = {
             Switch(
                 checked = checked,
-                onCheckedChange = onToggle,
+                onCheckedChange = null,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                     checkedTrackColor = MaterialTheme.colorScheme.primary

@@ -6,12 +6,20 @@ import okio.Path
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class FileRepositoryTest {
+    @Test
+    fun directoryListingDistinguishesMissingFromEmpty() = runTest {
+        val fixture = fileFixture()
+        assertTrue(fixture.files.listFiles("/Notebook".toPath()).isEmpty())
+        assertFailsWith<okio.IOException> { fixture.files.listFiles("/Notebook/missing".toPath()) }
+    }
+
     @Test
     fun moveToTrashAndRestore_restoresOriginalFile() = runTest {
         val fixture = fileFixture()

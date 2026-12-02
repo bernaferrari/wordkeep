@@ -26,9 +26,7 @@ internal class IncomingDocumentImporter(
     suspend fun import(intent: Intent): String? = withContext(Dispatchers.IO) {
         if (intent.action !in SUPPORTED_ACTIONS) return@withContext null
 
-        val streamUri = intent.getParcelableExtraCompat(Intent.EXTRA_STREAM)
-            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-            ?: intent.data
+        val streamUri = sourceUri(intent)
 
         if (streamUri != null) {
             val name = displayName(streamUri, intent)
@@ -142,20 +140,25 @@ internal class IncomingDocumentImporter(
         else "$sanitized.txt"
     }
 
-    @Suppress("DEPRECATION")
-    private inline fun <reified T> Intent.getParcelableExtraCompat(key: String): T? =
-        getParcelableExtra(key) as? T
+    companion object {
+        internal fun needsEditCopyConfirmation(intent: Intent): Boolean =
+            intent.action == Intent.ACTION_EDIT && sourceUri(intent)?.scheme == ContentResolver.SCHEME_CONTENT
 
-    private companion object {
-        val SUPPORTED_ACTIONS = setOf(
+        @Suppress("DEPRECATION")
+        private fun sourceUri(intent: Intent): Uri? =
+            (intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)
+                ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                ?: intent.data
+
+        private val SUPPORTED_ACTIONS = setOf(
             Intent.ACTION_SEND,
             Intent.ACTION_VIEW,
             Intent.ACTION_EDIT,
             "com.google.android.gm.action.AUTO_SEND",
             "com.google.android.gms.actions.CREATE_NOTE",
         )
-        const val DEFAULT_FILE_NAME = "shared_note.txt"
-        const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
-        const val MAX_FILE_NAME_LENGTH = 120
+        private const val DEFAULT_FILE_NAME = "shared_note.txt"
+        private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
+        private const val MAX_FILE_NAME_LENGTH = 120
     }
 }

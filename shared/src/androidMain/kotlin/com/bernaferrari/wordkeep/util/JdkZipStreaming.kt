@@ -1,6 +1,7 @@
 package com.bernaferrari.wordkeep.util
 
 import java.io.File
+import com.bernaferrari.wordkeep.domain.service.referencedAssetPaths
 import java.io.OutputStream
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -27,8 +28,18 @@ internal object JdkZipStreaming {
         }
         ZipOutputStream(output.buffered()).use { zipOut ->
             zipOut.putNextEntry(ZipEntry(markdownFile.name))
-            markdownFile.inputStream().use { it.copyTo(zipOut) }
+            val noteBytes = markdownFile.readBytes()
+            zipOut.write(noteBytes)
             zipOut.closeEntry()
+
+            for (relative in referencedAssetPaths(noteBytes.decodeToString())) {
+                if (relative.segments.first() == assetsFolder.name) continue
+                val image = markdownFile.toPath().resolveSibling(relative.toString())
+                if (Files.isSymbolicLink(image.parent) || Files.isSymbolicLink(image)) continue
+                zipOut.putNextEntry(ZipEntry(relative.toString()))
+                Files.newInputStream(image).use { it.copyTo(zipOut) }
+                zipOut.closeEntry()
+            }
 
             val root = assetsFolder.toPath()
             // Symlinked or missing assets root contributes nothing — but a root that

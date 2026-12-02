@@ -271,31 +271,7 @@ class DocumentRepository(
         }
 
     override suspend fun renameDocument(document: Document, newName: String): DocumentRenameResult =
-        withContext(Dispatchers.Default) {
-            noteFileMutations.withLock {
-                try {
-                    val protectedPaths = renameRecovery.recoverLocked(fileSystem)
-                    val oldPath = document.path
-                    val parent = oldPath.parent ?: ".".toPath()
-                    val newPath = fileSystem.resolveUniquePath(parent, newName, excludePath = oldPath)
-                    if (newPath == oldPath) return@withLock DocumentRenameResult.Renamed(oldPath)
-                    if (oldPath.toString() in protectedPaths || newPath.toString() in protectedPaths) {
-                        return@withLock DocumentRenameResult.Failed()
-                    }
-
-                    if (!fileSystem.metadata(oldPath).isRegularFile) return@withLock DocumentRenameResult.Failed()
-                    val pending = renameRecovery.prepare(fileSystem, oldPath, newPath)
-                    if (fileSystem.exists(newPath)) {
-                        fileSystem.delete(pending.journal)
-                        return@withLock DocumentRenameResult.Failed()
-                    }
-                    fileSystem.atomicMove(oldPath, newPath)
-                    renameRecovery.finish(fileSystem, pending)
-                } catch (e: IOException) {
-                    DocumentRenameResult.Failed(e)
-                }
-            }
-        }
+        renameRecovery.rename(document.path, newName, allowDirectory = false)
 
     override suspend fun documentExists(path: Path): Boolean = withContext(Dispatchers.Default) {
         fileSystem.exists(path)

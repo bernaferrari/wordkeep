@@ -100,7 +100,7 @@ import markor.shared.generated.resources.select_all
 import markor.shared.generated.resources.select_file
 import markor.shared.generated.resources.selected
 import markor.shared.generated.resources.settings
-import markor.shared.generated.resources.sort
+import markor.shared.generated.resources.notebook_view_options
 import markor.shared.generated.resources.switch_to_grid_view
 import markor.shared.generated.resources.switch_to_list_view
 import markor.shared.generated.resources.trash
@@ -357,25 +357,25 @@ internal fun StandardTopBar(
                 }
             },
             actions = {
-                IconButton(onClick = onToggleGridView) {
-                    Icon(
-                        if (isGridView) MarkorIcons.CardList else MarkorIcons.MasonryGrid,
-                        contentDescription = if (isGridView) stringResource(Res.string.switch_to_list_view) else stringResource(
-                            Res.string.switch_to_grid_view
-                        )
-                    )
-                }
                 Box {
                     IconButton(onClick = { showSortMenu = true }) {
                         Icon(
                             MarkorIcons.Sort,
-                            contentDescription = stringResource(Res.string.sort)
+                            contentDescription = stringResource(Res.string.notebook_view_options)
                         )
                     }
                     DropdownMenu(
                         expanded = showSortMenu,
                         onDismissRequest = { showSortMenu = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(if (isGridView) Res.string.switch_to_list_view else Res.string.switch_to_grid_view)) },
+                            leadingIcon = { Icon(if (isGridView) MarkorIcons.CardList else MarkorIcons.MasonryGrid, null) },
+                            onClick = {
+                                onToggleGridView()
+                                showSortMenu = false
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text(stringResource(Res.string.recent_first)) },
                             leadingIcon = {

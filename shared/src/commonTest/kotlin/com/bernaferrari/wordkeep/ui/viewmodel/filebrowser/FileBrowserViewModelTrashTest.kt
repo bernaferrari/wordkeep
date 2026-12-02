@@ -1,5 +1,6 @@
 package com.bernaferrari.wordkeep.ui.viewmodel.filebrowser
 
+import com.bernaferrari.wordkeep.data.repository.DocumentRenameRecovery
 import com.bernaferrari.wordkeep.data.repository.FileRepository
 import com.bernaferrari.wordkeep.domain.repository.MetadataReconciliationState
 import com.bernaferrari.wordkeep.domain.usecase.IndexNoteMetadataUseCase
@@ -40,10 +41,12 @@ class FileBrowserViewModelTrashTest {
         val files = FileRepository.createForTesting(settingsRepository = settings, fileSystem = fs)
         val metadata = InMemoryNoteMetadataRepository()
         val reconciliation = MetadataReconciliationState()
+        val favorites = InMemoryFavoritesRepository()
         val viewModel = FileBrowserViewModel(
             fileRepository = files,
             settingsRepository = settings,
-            favoritesRepository = InMemoryFavoritesRepository(),
+            favoritesRepository = favorites,
+            renameRecovery = DocumentRenameRecovery.createForTesting(fs, settings, metadata, favorites),
             noteMetadataRepository = metadata,
             indexNoteMetadata = IndexNoteMetadataUseCase(files, metadata, reconciliation),
             defaultNotebookPath = "/Notebook",

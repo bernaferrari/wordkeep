@@ -318,4 +318,6 @@
     <string name="hide_formatting">Hide extra formatting</string>
     <string name="switch_notebook_storage">Switch notebook</string>
     <string name="switch_notebook_storage_description">Open the notebook at %1$s. Your current notebook is at %2$s.</string>
+    <string name="rename_sync_pending">Renamed. Notebook details will sync on the next scan.</string>
+    <string name="notebook_view_options">Notebook view options</string>
 </resources>

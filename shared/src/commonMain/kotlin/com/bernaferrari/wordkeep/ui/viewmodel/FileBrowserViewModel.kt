@@ -1,5 +1,9 @@
 package com.bernaferrari.wordkeep.ui.viewmodel
 
+import com.bernaferrari.wordkeep.data.repository.DocumentRenameRecovery
+import com.bernaferrari.wordkeep.domain.repository.DocumentRenameResult
+import markor.shared.generated.resources.failed_to_rename
+import markor.shared.generated.resources.rename_sync_pending
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bernaferrari.wordkeep.domain.model.NoteLabel
@@ -51,6 +55,7 @@ class FileBrowserViewModel(
     private val settingsRepository: ISettingsRepository,
     private val favoritesRepository: IFavoritesRepository,
     private val noteMetadataRepository: INoteMetadataRepository,
+    renameRecovery: DocumentRenameRecovery,
     private val indexNoteMetadata: IndexNoteMetadataUseCase,
     @Named("default_notebook_path") private val defaultNotebookPath: String,
     private val messageManager: UserMessageManager,
@@ -71,7 +76,7 @@ class FileBrowserViewModel(
     private val selectionController = FileSelectionController()
     val selectedFiles: StateFlow<Set<Path>> = selectionController.selectedFiles
     val isSelectionMode: StateFlow<Boolean> = selectionController.isSelectionMode
-    private val operations = FileBrowserOperations(fileRepository, favoritesRepository, noteMetadataRepository, settingsRepository, defaultNotebookPath)
+    private val operations = FileBrowserOperations(fileRepository, favoritesRepository, noteMetadataRepository, renameRecovery)
     private val actionController = FileBrowserActionController(
         operations = operations,
         messageManager = messageManager,
@@ -121,14 +126,12 @@ class FileBrowserViewModel(
     suspend fun loadFiles(path: String?): String {
         _isLoading.value = true
         _errorMessage.value = null
-        val targetPathString = if (path.isNullOrEmpty()) {
-            settingsRepository.getNotebookDirectory.first().ifEmpty { defaultNotebookPath }
-        } else {
-            path
-        }
-        val resolvedPathString = operations.resolveNotebookPath(targetPathString)
-        currentPathString = resolvedPathString
+        var resolvedPathString = path ?: defaultNotebookPath
         try {
+            resolvedPathString = path?.takeIf { it.isNotEmpty() }
+                ?: settingsRepository.getNotebookDirectory.first().ifEmpty { defaultNotebookPath }
+            currentPathString = resolvedPathString
+            if (path.isNullOrEmpty()) operations.ensureNotebookDirectory(resolvedPathString.toPath())
             refreshFiles()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -139,7 +142,7 @@ class FileBrowserViewModel(
         } finally {
             _isLoading.value = false
         }
-        if (indexJob?.isActive == true) return resolvedPathString
+        if (_errorMessage.value != null || indexJob?.isActive == true) return resolvedPathString
         indexJob = viewModelScope.launch {
             try {
                 val root = settingsRepository.getNotebookDirectory.first().ifEmpty { defaultNotebookPath }
@@ -155,13 +158,23 @@ class FileBrowserViewModel(
 
     private suspend fun refreshFiles() {
         val path = currentPathString?.toPath() ?: return
-        if (_filterMode.value == FileFilterMode.TRASH) {
-            loadTrashFiles()
-        } else {
-            val loaded = fileRepository.listFiles(path)
-            if (currentPathString?.toPath() != path) return
-            _files.value = loaded
-            _hasLoadedFiles.value = true
+        val mode = _filterMode.value
+        try {
+            if (mode == FileFilterMode.TRASH) {
+                loadTrashFiles()
+            } else {
+                val loaded = fileRepository.listFiles(path)
+                if (currentPathString?.toPath() != path) return
+                _files.value = loaded
+                _hasLoadedFiles.value = true
+            }
+            if (currentPathString == path.toString() && mode == _filterMode.value) _errorMessage.value = null
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (currentPathString == path.toString() && mode == _filterMode.value) {
+                _errorMessage.value = getString(Res.string.failed_to_load_files_with_arg, error.message.orEmpty())
+            }
         }
     }
 
@@ -226,11 +239,17 @@ class FileBrowserViewModel(
     fun renameFile(path: Path, newName: String) {
         viewModelScope.launch {
             try {
-                operations.renameFile(path, newName)
+                when (val renamed = operations.renameFile(path, newName)) {
+                    is DocumentRenameResult.Failed -> messageManager.error(getString(Res.string.failed_to_rename))
+                    is DocumentRenameResult.Renamed -> if (!renamed.fullySynced) {
+                        messageManager.info(getString(Res.string.rename_sync_pending))
+                    }
+                }
                 refreshFiles()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
+                messageManager.error(getString(Res.string.failed_to_rename))
             }
         }
     }

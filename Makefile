@@ -17,7 +17,7 @@ all: $(DIST_DIR) spellcheck lint deptree test build aapt_dump_badging
 $(DIST_DIR):
 	mkdir -p ${DIST_DIR}
 
-ANDROID_BUILD_TOOLS := $(shell test -n "$ANDROID_SDK_ROOT" && find "${ANDROID_SDK_ROOT}/build-tools" -iname "aapt" | sort -r | head -n1 | xargs dirname)
+ANDROID_BUILD_TOOLS := $(shell test -n "$(ANDROID_SDK_ROOT)" && find "${ANDROID_SDK_ROOT}/build-tools" -iname "aapt" | sort -r | head -n1 | xargs dirname)
 TOOL_SPELLCHECKING_ISPELL := $(shell command -v ispell 2> /dev/null)
 
 FLAVOR := $(or ${FLAVOR},${FLAVOR},Atest)
@@ -54,11 +54,14 @@ lint:
 
 test:
 	rm -Rf $(DIST_DIR)/tests
-	$(MAKE) A="testFlavorDefaultDebugUnitTest -x lint" gradle
-	mkdir -p app/build/test-results/testFlavorDefaultDebugUnitTest && echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPHRlc3RzdWl0ZSBuYW1lPSJkdW1teSIgdGVzdHM9IjEiIHNraXBwZWQ9IjAiIGZhaWx1cmVzPSIwIiBlcnJvcnM9IjAiIHRpbWVzdGFtcD0iMjAyMC0xMi0wOFQwMDowMDowMCIgaG9zdG5hbWU9ImxvY2FsaG9zdCIgdGltZT0iMC4wMSI+CiAgPHByb3BlcnRpZXMvPgogIDx0ZXN0Y2FzZSBuYW1lPSJkdW1teSIgY2xhc3NuYW1lPSJkdW1teSIgdGltZT0iMC4wMSIvPgogIDxzeXN0ZW0tb3V0PjwhW0NEQVRBW11dPjwvc3lzdGVtLW91dD4KICA8c3lzdGVtLWVycj48IVtDREFUQVtdXT48L3N5c3RlbS1lcnI+CjwvdGVzdHN1aXRlPgo=' | base64 -d > 'app/build/test-results/testFlavorDefaultDebugUnitTest/TEST-dummy.xml'
-	find app -type d -iname 'testFlavorDefaultDebugUnitTest' | xargs cp -R -t $(DIST_DIR)/
-	mv ${DIST_DIR}/testFlavorDefaultDebugUnitTest $(DIST_DIR)/tests
-	$(MAKE) A="-test" gradle-analyze-log
+	./gradlew :shared:jvmTest :shared:testAndroidHostTest :app:testFlavorDefaultDebugUnitTest
+	mkdir -p $(DIST_DIR)/tests
+	for suite in shared/build/test-results/jvmTest shared/build/test-results/testAndroidHostTest app/build/test-results/testFlavorDefaultDebugUnitTest; do \
+		if test -d "$$suite"; then \
+			target="$(DIST_DIR)/tests/$${suite##*/}"; mkdir -p "$$target"; \
+			find "$$suite" -name 'TEST-*.xml' ! -name 'TEST-dummy.xml' -exec cp {} "$$target/" \;; \
+		fi; \
+	done
 
 deptree:
 	$(MAKE) A="app:dependencies --configuration flavor$(FLAVOR)DebugRuntimeClasspath" gradle

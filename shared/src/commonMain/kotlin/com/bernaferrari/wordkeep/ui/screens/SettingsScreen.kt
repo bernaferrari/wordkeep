@@ -180,18 +180,6 @@ fun SettingsScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(MarkorTheme.spacing.medium)
         ) {
-            SettingsSection(title = stringResource(Res.string.appearance)) {
-                ThemeModeSettingItem(
-                    selectedMode = themeMode,
-                    onSelectMode = viewModel::setThemeMode
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                ThemeColorSettingItem(
-                    selectedPalette = themePalette,
-                    onSelectPalette = viewModel::setThemePalette
-                )
-            }
-
             // Editor Section
             val editorItems = listOf<SegmentedSectionItem>(
                 { index, itemCount ->
@@ -238,6 +226,18 @@ fun SettingsScreen(
                 items = editorItems
             )
             Spacer(modifier = Modifier.height(MarkorTheme.spacing.small))
+
+            SettingsSection(title = stringResource(Res.string.appearance)) {
+                ThemeModeSettingItem(
+                    selectedMode = themeMode,
+                    onSelectMode = viewModel::setThemeMode
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                ThemeColorSettingItem(
+                    selectedPalette = themePalette,
+                    onSelectPalette = viewModel::setThemePalette
+                )
+            }
 
             // Storage Section
             var editingStorageKey by remember { mutableStateOf<String?>(null) }

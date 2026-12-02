@@ -155,7 +155,7 @@ fun AssetManagerSheet(
                                 val requested = inUseTarget?.let { setOf(it) } ?: selectedAssets
                                 val deleted = if (inUseTarget != null) {
                                     // Explicitly confirmed single in-use delete.
-                                    if (assetManager.deleteAsset(inUseTarget)) setOf(inUseTarget) else emptySet()
+                                    if (assetManager.deleteAsset(filePath, inUseTarget)) setOf(inUseTarget) else emptySet()
                                 } else {
                                     assetManager.deleteUnusedAssets(filePath, requested)
                                 }

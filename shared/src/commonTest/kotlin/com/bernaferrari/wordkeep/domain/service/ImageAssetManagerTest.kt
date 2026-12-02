@@ -12,6 +12,22 @@ import kotlin.test.assertTrue
 
 class ImageAssetManagerTest {
     @Test
+    fun cleanupPreservesImagesSharedByTwoNotes() = runTest {
+        val fs = FakeFileSystem()
+        val manager = ImageAssetManager.createForTesting(fs)
+        val first = "/notes/trip.md".toPath()
+        val second = "/notes/trip.markdown".toPath()
+        val ref = manager.addImage(first, byteArrayOf(42), "photo.png")!!
+        fs.write(first) { writeUtf8("![Photo]($ref)") }
+        fs.write(second) { writeUtf8("Another note") }
+        val photo = (first.parent!! / ref).normalized()
+
+        assertTrue(manager.findOrphanedAssets(second, "Another note").isEmpty())
+        assertTrue(manager.deleteUnusedAssets(second, setOf(photo)).isEmpty())
+        assertContentEquals(byteArrayOf(42), fs.read(photo) { readByteArray() })
+    }
+
+    @Test
     fun addImage_sameNameCollisionCreatesUniqueFilesWithoutOverwriting() = runTest {
         val fs = FakeFileSystem()
         val manager = ImageAssetManager.createForTesting(fs)
@@ -136,13 +152,12 @@ class ImageAssetManagerTest {
 
     @Test
     fun extractImageReferences_referenceStyleAndEscapedParentheses() {
-        val manager = ImageAssetManager.createForTesting(FakeFileSystem())
         val content = """
             ![alt][hero]
             [hero]: ./doc_assets/ref%20image.png
             ![inline](./doc_assets/img\(1\).png)
         """.trimIndent()
-        val refs = manager.extractImageReferences(content)
+        val refs = extractImageReferences(content)
         assertTrue(refs.any { "ref%20image.png" in it }, "reference-style target must be found: $refs")
         assertTrue(refs.any { "img(1).png" in it }, "escaped parentheses must be unescaped: $refs")
     }
@@ -238,22 +253,20 @@ class ImageAssetManagerTest {
 
     @Test
     fun percentDecodeAndScanSurface_mixedUnicodeLiteralAndEncodedSpaces() {
-        val manager = ImageAssetManager.createForTesting(FakeFileSystem())
         // Multi-byte unicode must survive decoding unsplit; literals stay untouched.
-        val decoded = manager.percentDecode("./doc_assets/caf%C3%A9 photo.png")
+        val decoded = percentDecode("./doc_assets/caf%C3%A9 photo.png")
         kotlin.test.assertEquals("./doc_assets/café photo.png", decoded)
-        kotlin.test.assertEquals("literal ünïcode %zz intact", manager.percentDecode("literal ünïcode %zz intact"))
+        kotlin.test.assertEquals("literal ünïcode %zz intact", percentDecode("literal ünïcode %zz intact"))
     }
 
     @Test
     fun extractImageReferences_angleBracketAndReferenceDefinitions() {
-        val manager = ImageAssetManager.createForTesting(FakeFileSystem())
         val content = """
             ![a](<./doc_assets/my photo.png> "caption")
             ![b][ref]
             [ref]: ./doc_assets/reference.png
         """.trimIndent()
-        val refs = manager.extractImageReferences(content)
+        val refs = extractImageReferences(content)
         assertTrue(refs.any { "my photo.png" in it }, "angle-bracketed target with space: $refs")
         assertTrue(refs.any { "reference.png" in it }, "reference definition target: $refs")
     }

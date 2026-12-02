@@ -1,5 +1,7 @@
 package com.bernaferrari.wordkeep.ui.screens.filebrowser
 
+import markor.shared.generated.resources.failed_to_load_files
+import markor.shared.generated.resources.try_again
 import markor.shared.generated.resources.empty_trash
 import com.bernaferrari.wordkeep.ui.components.EmptyTrashDialog
 import androidx.compose.foundation.layout.heightIn
@@ -14,11 +16,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,7 +28,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -45,18 +42,11 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -74,9 +64,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -86,62 +73,33 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bernaferrari.wordkeep.domain.repository.FileInfo
-import com.bernaferrari.wordkeep.domain.repository.IAssetRepository
-import com.bernaferrari.wordkeep.ui.components.AssetManagerSheet
 import com.bernaferrari.wordkeep.ui.components.BackHandler
 import com.bernaferrari.wordkeep.ui.components.CreateFolderDialog
-import com.bernaferrari.wordkeep.ui.components.DeleteDialog
 import com.bernaferrari.wordkeep.ui.components.EmptyState
-import com.bernaferrari.wordkeep.ui.components.FileActionSheet
 import com.bernaferrari.wordkeep.ui.components.FileGridItem
-import com.bernaferrari.wordkeep.ui.components.FilePropertiesDialog
-import com.bernaferrari.wordkeep.ui.components.HapticHelper
-import com.bernaferrari.wordkeep.ui.components.LabelsDialog
-import com.bernaferrari.wordkeep.ui.components.RenameDialog
-import com.bernaferrari.wordkeep.ui.components.ShareDialog
-import com.bernaferrari.wordkeep.ui.components.SharedElementContainer
-import com.bernaferrari.wordkeep.ui.components.SharedTransitionKeys
 import com.bernaferrari.wordkeep.ui.components.SwipeableFileCard
 import com.bernaferrari.wordkeep.ui.components.rememberHapticHelper
-import com.bernaferrari.wordkeep.ui.components.renderGridMarkdown
-import com.bernaferrari.wordkeep.ui.components.resolveMarkdownColorPalette
-import com.bernaferrari.wordkeep.ui.components.resolveNoteSurfaceColor
 import com.bernaferrari.wordkeep.ui.screens.filebrowser.BACK_ROW_RESHOW_DELAY_MS
 import com.bernaferrari.wordkeep.ui.screens.filebrowser.EmptyListState
 import com.bernaferrari.wordkeep.ui.screens.filebrowser.FileItem
 import com.bernaferrari.wordkeep.ui.viewmodel.FileBrowserViewModel
 import com.bernaferrari.wordkeep.ui.viewmodel.FileFilterMode
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import markor.shared.generated.resources.Res
 import markor.shared.generated.resources.back_to_with_arg
 import markor.shared.generated.resources.archive_is_empty
 import markor.shared.generated.resources.archive_is_empty_description
-import markor.shared.generated.resources.create_new
-import markor.shared.generated.resources.delete_permanently
-import markor.shared.generated.resources.favorite
-import markor.shared.generated.resources.folder
-import markor.shared.generated.resources.more
 import markor.shared.generated.resources.more_create_options
 import markor.shared.generated.resources.new_folder
 import markor.shared.generated.resources.new_note
 import markor.shared.generated.resources.no_favorites_yet
 import markor.shared.generated.resources.no_favorites_yet_description
-import markor.shared.generated.resources.notebook_is_empty
-import markor.shared.generated.resources.notebook_is_empty_description
-import markor.shared.generated.resources.restore
 import markor.shared.generated.resources.trash_is_empty
 import markor.shared.generated.resources.trash_is_empty_description
-import okio.FileSystem
-import okio.Path
 import okio.Path.Companion.toPath
-import com.bernaferrari.wordkeep.util.platformFileSystem
 import org.jetbrains.compose.resources.stringResource
-import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -168,62 +126,15 @@ fun FileBrowserContent(
     val hasLoadedTrash by viewModel.hasLoadedTrash.collectAsState()
     var isLoading by remember { mutableStateOf(false) }
     // Before the list for the current mode has loaded once, an empty list is not "no notes".
-    val isAwaitingFirstLoad =
-        if (filterMode == FileFilterMode.TRASH) !hasLoadedTrash else !hasLoadedFiles
+    val loadError by viewModel.errorMessage.collectAsState()
+    val isAwaitingFirstLoad = loadError == null &&
+        (if (filterMode == FileFilterMode.TRASH) !hasLoadedTrash else !hasLoadedFiles)
     var isNavigatingUp by remember { mutableStateOf(false) }
     val haptic = rememberHapticHelper()
 
-    // Dialog & Sheet States
-    var selectedFileForAction by remember { mutableStateOf<FileInfo?>(null) }
-    var showFileActionSheet by remember { mutableStateOf(false) }
-    var showRenameDialog by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var action by remember { mutableStateOf<FileAction?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
-    var showLabelsDialog by remember { mutableStateOf(false) }
-    var labelsInitial by remember { mutableStateOf<List<String>>(emptyList()) }
-    var showAssetManager by remember { mutableStateOf(false) }
-    var showShareDialog by remember { mutableStateOf(false) }
-    var showPropertiesDialog by remember { mutableStateOf(false) }
-
-    // Asset manager - loaded async to avoid blocking
-    val assetManager: IAssetRepository = koinInject()
-    // Both the assets flag and the content belong to exactly one path — a stale result
-    // for a different file must never drive destructive or sharing UI.
-    var hasAssetsForPath by remember { mutableStateOf<Pair<Path, Boolean>?>(null) }
-    // Null content means the read failed, in which case the (destructive) asset manager
-    // must stay unavailable while non-destructive actions like sharing remain usable.
-    var loadedContent by remember { mutableStateOf<Pair<Path, String?>?>(null) }
-
-    // Load file content and check for assets async
-    LaunchedEffect(selectedFileForAction) {
-        if (selectedFileForAction != null && !selectedFileForAction!!.isDirectory) {
-            val path = selectedFileForAction!!.path
-            val (assetsPresent, content) = withContext(Dispatchers.Default) {
-                val assets = try {
-                    assetManager.hasAssetsFolder(path)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    false
-                }
-                val text = try {
-                    platformFileSystem.read(path) { readUtf8() }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
-                }
-                assets to text
-            }
-            hasAssetsForPath = path to assetsPresent
-            loadedContent = path to content
-        } else {
-            hasAssetsForPath = null
-            loadedContent = null
-        }
-    }
-    val hasAssets = hasAssetsForPath?.takeIf { it.first == selectedFileForAction?.path }?.second == true
-
+    action?.let { FileActionDialog(it, viewModel) { next -> action = next } }
     if (showCreateFolderDialog) {
         CreateFolderDialog(
             onDismiss = { showCreateFolderDialog = false },
@@ -237,149 +148,8 @@ fun FileBrowserContent(
         )
     }
 
-    if (showRenameDialog && selectedFileForAction != null) {
-        RenameDialog(
-            currentName = selectedFileForAction!!.name,
-            onDismiss = {
-                showRenameDialog = false
-                selectedFileForAction = null
-            },
-            onConfirm = { newName: String ->
-                viewModel.renameFile(selectedFileForAction!!.path, newName)
-                showRenameDialog = false
-                selectedFileForAction = null
-            }
-        )
-    }
-
-    if (showDeleteDialog && selectedFileForAction != null) {
-        DeleteDialog(
-            count = 1,
-            onDismiss = {
-                showDeleteDialog = false
-                selectedFileForAction = null
-            },
-            onConfirm = {
-                viewModel.deleteFile(selectedFileForAction!!.path)
-                showDeleteDialog = false
-                selectedFileForAction = null
-            }
-        )
-    }
-
-    if (showLabelsDialog && selectedFileForAction != null) {
-        LabelsDialog(
-            initialLabels = labelsInitial,
-            onDismiss = {
-                showLabelsDialog = false
-                selectedFileForAction = null
-            },
-            onConfirm = { labels ->
-                viewModel.setLabels(selectedFileForAction!!.path.toString(), labels)
-                showLabelsDialog = false
-                selectedFileForAction = null
-            }
-        )
-    }
-
-    val actionFile = selectedFileForAction
-    if (actionFile != null && showFileActionSheet) {
-        FileActionSheet(
-            file = actionFile,
-            isPinned = noteMetadataByPath[actionFile.path.toString()]?.pinned == true,
-            isFavorite = favorites.contains(actionFile.path.toString()),
-            hasAssets = hasAssets,
-            onDismiss = {
-                showFileActionSheet = false
-                selectedFileForAction = null
-            },
-            onRename = {
-                showFileActionSheet = false
-                showRenameDialog = true
-            },
-            onDelete = {
-                showFileActionSheet = false
-                showDeleteDialog = true
-            },
-            onShare = {
-                showFileActionSheet = false
-                showShareDialog = true
-            },
-            onInfo = {
-                showFileActionSheet = false
-                showPropertiesDialog = true
-            },
-            onTogglePin = {
-                viewModel.togglePin(actionFile.path)
-                showFileActionSheet = false
-                selectedFileForAction = null
-            },
-            onToggleFavorite = {
-                viewModel.toggleFavorite(actionFile.path.toString())
-                showFileActionSheet = false
-                selectedFileForAction = null
-            },
-            onEditLabels = {
-                labelsInitial =
-                    noteMetadataByPath[actionFile.path.toString()]?.labels?.map { it.name }
-                        ?: emptyList()
-                showFileActionSheet = false
-                showLabelsDialog = true
-            },
-            onManageAssets = if (loadedContent?.first == actionFile.path && loadedContent?.second != null) {
-                {
-                    showFileActionSheet = false
-                    showAssetManager = true
-                }
-            } else {
-                null
-            }
-        )
-    }
-
-    if (showPropertiesDialog && selectedFileForAction != null) {
-        FilePropertiesDialog(
-            file = selectedFileForAction!!,
-            onDismiss = {
-                showPropertiesDialog = false
-                selectedFileForAction = null
-            },
-        )
-    }
-
-    // Share Dialog
-    if (showShareDialog && selectedFileForAction != null) {
-        ShareDialog(
-            filePath = selectedFileForAction!!.path,
-            hasAssets = hasAssets,
-            assetManager = assetManager,
-            onDismiss = {
-                showShareDialog = false
-                selectedFileForAction = null
-            }
-        )
-    }
-
-    // Asset Manager Sheet - only with content successfully read for THIS file;
-    // a failed or stale read must never drive destructive asset classification.
-    val sheetFile = selectedFileForAction
-    val sheetContent = loadedContent?.takeIf { it.first == sheetFile?.path }?.second
-    if (showAssetManager && sheetFile != null && sheetContent != null) {
-        AssetManagerSheet(
-            filePath = sheetFile.path,
-            content = sheetContent,
-            assetManager = assetManager,
-            onDismiss = {
-                showAssetManager = false
-                selectedFileForAction = null
-            },
-            onAssetsDeleted = {
-                // Could refresh UI if needed
-            }
-        )
-    }
-
-    LaunchedEffect(currentPath) {
+    var retry by remember { mutableStateOf(0) }
+    LaunchedEffect(currentPath, retry) {
         isLoading = true
         val loadedPath = viewModel.loadFiles(currentPath)
         val normalizedCurrent = normalizePath(currentPath)
@@ -438,7 +208,6 @@ fun FileBrowserContent(
     val visibleFiles = remember(loadedFiles, gridFolders, gridNotes, showNoteGrid) {
         if (showNoteGrid) gridFolders + gridNotes else loadedFiles
     }
-    val reserveNewNoteSpace = !isSelectionMode && filterMode != FileFilterMode.TRASH
 
     fun openGridFile(file: FileInfo) {
         if (isSelectionMode) {
@@ -501,12 +270,13 @@ fun FileBrowserContent(
         navigateToParentDirectory()
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .onPreviewKeyEvent { event ->
 
                 when {
+                    loadError != null -> false
                     // Arrow Down
                     event.key == Key.DirectionDown && event.type == KeyEventType.KeyDown -> {
                         keyboardSelectedIndex = if (keyboardSelectedIndex < visibleFiles.size - 1) {
@@ -555,14 +325,7 @@ fun FileBrowserContent(
                 }
             }
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().then(
-                if (reserveNewNoteSpace) {
-                    Modifier.navigationBarsPadding()
-                        .padding(bottom = ButtonDefaults.MediumContainerHeight + 40.dp)
-                } else Modifier,
-            ),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
             // M3 Standard: LinearProgressIndicator
             AnimatedVisibility(
                 visible = isLoading || isAwaitingFirstLoad,
@@ -625,7 +388,15 @@ fun FileBrowserContent(
             // Filtered files based on current mode - use displayedFiles from parent scope
             val trashFiles by viewModel.trashFiles.collectAsState()
 
-            if ((isLoading || isAwaitingFirstLoad) && visibleFiles.isEmpty()) {
+            if (loadError != null) {
+                EmptyState(
+                    title = stringResource(Res.string.failed_to_load_files),
+                    subtitle = loadError.orEmpty(),
+                    icon = MaterialSymbols.Filled.FolderOpen,
+                    actionLabel = stringResource(Res.string.try_again),
+                    onAction = { retry++ },
+                )
+            } else if ((isLoading || isAwaitingFirstLoad) && visibleFiles.isEmpty()) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     // Content is empty during loading (indicator at top)
                 }
@@ -727,7 +498,7 @@ fun FileBrowserContent(
                     LazyColumn(
                         contentPadding = PaddingValues(
                             top = 16.dp,
-                            bottom = if (filterMode == FileFilterMode.TRASH && !isSelectionMode) 120.dp else 16.dp,
+                            bottom = 16.dp,
                             start = 16.dp,
                             end = 16.dp
                         ),
@@ -745,8 +516,7 @@ fun FileBrowserContent(
                                         viewModel.toggleFavorite(file.path.toString())
                                     },
                                     onDelete = {
-                                        selectedFileForAction = file
-                                        showDeleteDialog = true
+                                        action = FileAction(file, FileActionKind.Delete)
                                     }
                                 ) {
                                     FileItem(
@@ -764,8 +534,7 @@ fun FileBrowserContent(
                                             viewModel.enterSelectionMode(file.path)
                                         },
                                         onMoreClick = {
-                                            selectedFileForAction = file
-                                            showFileActionSheet = true
+                                            action = FileAction(file, FileActionKind.Menu)
                                         },
                                         onToggleFavorite = {
                                             viewModel.toggleFavorite(file.path.toString())
@@ -804,8 +573,7 @@ fun FileBrowserContent(
                                         }
                                     },
                                     onMoreClick = {
-                                        selectedFileForAction = file
-                                        showFileActionSheet = true
+                                        action = FileAction(file, FileActionKind.Menu)
                                     },
                                     onToggleFavorite = {
                                         viewModel.toggleFavorite(file.path.toString())
@@ -815,8 +583,7 @@ fun FileBrowserContent(
                                         viewModel.restoreFile(file.path)
                                     },
                                     onDeletePermanently = {
-                                        selectedFileForAction = file
-                                        showDeleteDialog = true
+                                        action = FileAction(file, FileActionKind.Delete)
                                     },
                                     isKeyboardSelected = index == keyboardSelectedIndex
                                 )
@@ -827,16 +594,16 @@ fun FileBrowserContent(
             }
         }
 
-        // M3 Expressive: Bottom-center extended FAB
+        // The action row takes its own space below the scrollable notebook.
         val trashFiles by viewModel.trashFiles.collectAsState()
         val isTrashMode = filterMode == FileFilterMode.TRASH
 
-        if (!isSelectionMode) {
+        if (!isSelectionMode && loadError == null && (!isTrashMode || trashFiles.isNotEmpty())) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.CenterHorizontally)
                     .navigationBarsPadding()
-                    .padding(bottom = 32.dp, start = 24.dp, end = 24.dp)
+                    .padding(vertical = 8.dp, horizontal = 24.dp)
             ) {
                 if (isTrashMode && trashFiles.isNotEmpty()) {
                     var showEmptyTrashDialog by remember { mutableStateOf(false) }

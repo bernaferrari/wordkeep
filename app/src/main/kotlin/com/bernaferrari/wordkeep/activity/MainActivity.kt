@@ -1,7 +1,10 @@
 package com.bernaferrari.wordkeep.activity
 
 import android.content.Intent
+import android.app.AlertDialog
+import androidx.compose.runtime.DisposableEffect
 import android.os.Bundle
+import com.bernaferrari.wordkeep.R
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -39,6 +42,8 @@ class MainActivity : ComponentActivity() {
 
     private val incomingDocument: IncomingDocumentState by viewModels()
 
+    private var pendingEdit by mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -47,6 +52,8 @@ class MainActivity : ComponentActivity() {
             incomingDocument.requestNonce = savedInstanceState?.getLong(STATE_INCOMING_NONCE) ?: 0L
         }
 
+        if (savedInstanceState?.getBoolean(STATE_PENDING_EDIT) == true) pendingEdit = intent
+
         setContent {
             AppContent(
                 systemInternalFilesDir = filesDir.absolutePath,
@@ -54,12 +61,28 @@ class MainActivity : ComponentActivity() {
                 initialFilePath = incomingDocument.path,
                 initialFileRequestNonce = incomingDocument.requestNonce,
             )
+            pendingEdit?.let { edit ->
+                DisposableEffect(edit) {
+                    val dialog = AlertDialog.Builder(this@MainActivity)
+                        .setTitle(R.string.import_edit_copy_title)
+                        .setMessage(R.string.import_edit_copy_message)
+                        .setPositiveButton(R.string.import_edit_copy_action) { _, _ ->
+                            pendingEdit = null
+                            openIncomingIntent(edit)
+                        }
+                        .setNegativeButton(android.R.string.cancel) { _, _ -> pendingEdit = null }
+                        .setOnCancelListener { pendingEdit = null }
+                        .show()
+                    onDispose { dialog.dismiss() }
+                }
+            }
         }
 
         if (savedInstanceState == null) handleIncomingIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_PENDING_EDIT, pendingEdit != null)
         outState.putString(STATE_INCOMING_PATH, incomingDocument.path)
         outState.putLong(STATE_INCOMING_NONCE, incomingDocument.requestNonce)
         super.onSaveInstanceState(outState)
@@ -96,7 +119,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent == null) return
+        pendingEdit = intent?.takeIf { IncomingDocumentImporter.needsEditCopyConfirmation(it) }
+        if (intent != null && pendingEdit == null) openIncomingIntent(intent)
+    }
+
+    private fun openIncomingIntent(intent: Intent) {
 
         val importer = IncomingDocumentImporter(
             contentResolver = contentResolver,
@@ -121,6 +148,7 @@ class MainActivity : ComponentActivity() {
         internal const val ACTION_OPEN_WIDGET = "com.bernaferrari.wordkeep.OPEN_WIDGET"
         internal const val EXTRA_WIDGET_NOTE = "widget_note"
         internal const val EXTRA_NOTE_PATH = "note_path"
+        private const val STATE_PENDING_EDIT = "pending_edit_copy"
         private const val STATE_INCOMING_PATH = "incoming_path"
         private const val STATE_INCOMING_NONCE = "incoming_nonce"
     }

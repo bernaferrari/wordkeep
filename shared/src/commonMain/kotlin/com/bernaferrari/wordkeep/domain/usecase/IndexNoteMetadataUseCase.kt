@@ -52,7 +52,7 @@ class IndexNoteMetadataUseCase(
 
         for (file in files) {
             val path = file.path.toString()
-            if (path in protectedPaths) continue
+            if (protectedPaths.covers(path)) continue
             val dirty = path in pending.dirtyPaths
             if (!dirty && existing[path]?.updatedAt == file.lastModified) continue
 
@@ -90,7 +90,8 @@ class IndexNoteMetadataUseCase(
             noteFileMutations.withLock {
                 val currentProtected = renameRecovery?.recoverLocked().orEmpty()
                 val allProtected = protectedPaths + currentProtected
-                for (path in existing.keys - indexed - allProtected) {
+                for (path in existing.keys - indexed) {
+                    if (allProtected.covers(path)) continue
                     val file = path.toPath()
                     val relative = runCatching { file.relativeTo(root) }.getOrNull() ?: continue
                     if (relative.segments.isEmpty() || relative.segments.any { it == ".." || it.startsWith(".") }) continue
@@ -113,7 +114,7 @@ class IndexNoteMetadataUseCase(
         }
 
         for (path in pending.dirtyPaths) {
-            if (path in indexed || path in existing.keys || path in stillProtected) continue
+            if (path in indexed || path in existing.keys || stillProtected.covers(path)) continue
             val file = path.toPath()
             val relative = runCatching { file.relativeTo(root) }.getOrNull() ?: continue
             if (relative.segments.isEmpty() || relative.segments.any { it == ".." || it.startsWith(".") }) continue
@@ -128,4 +129,5 @@ class IndexNoteMetadataUseCase(
             lastScan = root to TimeSource.Monotonic.markNow()
         }
     }
+    private fun Set<String>.covers(path: String) = any { path == it || path.startsWith("$it/") }
 }

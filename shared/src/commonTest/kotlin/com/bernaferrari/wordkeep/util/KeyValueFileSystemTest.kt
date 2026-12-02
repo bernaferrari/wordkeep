@@ -292,6 +292,7 @@ class KeyValueFileSystemTest {
         assertFailsWith<IOException> {
             fs.write("/Notebook/note.md".toPath()) { writeUtf8("data") }
         }
+        assertFailsWith<IOException> { fs.listAuthoritative("/".toPath()) }
         assertEquals("!!!not-json!!!", store.getString(INDEX_KEY), "corrupt index must never be overwritten")
     }
 

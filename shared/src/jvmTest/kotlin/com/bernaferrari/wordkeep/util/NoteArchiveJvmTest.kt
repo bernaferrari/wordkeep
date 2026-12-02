@@ -25,6 +25,24 @@ class NoteArchiveJvmTest {
     }
 
     @Test
+    fun renamedNoteExportsOldAndNewImagesWithTheirOriginalPaths() {
+        val fs = FakeFileSystem()
+        val note = "/notes/holiday.md".toPath()
+        val current = "/notes/holiday_assets".toPath()
+        val former = "/notes/trip (2)_assets".toPath()
+        fs.createDirectories(current)
+        fs.createDirectories(former)
+        fs.write(note) { writeUtf8("![old](./trip (2)_assets/a.png) ![new](./holiday_assets/b.png)") }
+        fs.write(former / "a.png") { writeByte(1) }
+        fs.write(former / "unrelated.png") { writeByte(3) }
+        fs.write(current / "b.png") { writeByte(2) }
+
+        val entries = unzip(noteArchiveBytes(note, current, fs))
+        assertEquals(setOf("holiday.md", "trip (2)_assets/a.png", "holiday_assets/b.png"), entries.keys)
+        assertContentEquals(byteArrayOf(1), entries["trip (2)_assets/a.png"])
+    }
+
+    @Test
     fun noteArchiveBytes_containsExactNoteAndNestedAssetBytes() {
         val fs = FakeFileSystem()
         fs.createDirectories("/notes/doc_assets/nested".toPath())

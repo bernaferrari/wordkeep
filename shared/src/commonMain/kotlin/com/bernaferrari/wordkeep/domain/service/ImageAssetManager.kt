@@ -6,6 +6,7 @@ import com.bernaferrari.wordkeep.domain.repository.IAssetRepository
 import com.bernaferrari.wordkeep.util.nowMillis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.bernaferrari.wordkeep.domain.model.isNoteFileName
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -21,9 +22,6 @@ import org.koin.core.annotation.Single
 class ImageAssetManager : IAssetRepository {
 
     private var fileSystem = platformFileSystem
-
-    // Supported image extensions
-    private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "heic", "heif", "avif")
 
     private fun imageFileName(originalName: String): String {
         val rawExtension = originalName.substringAfterLast(".", "")
@@ -139,7 +137,7 @@ class ImageAssetManager : IAssetRepository {
             fileSystem.list(assetsPath)
                 .filter { path ->
                     val ext = path.name.substringAfterLast(".", "").lowercase()
-                    ext in imageExtensions
+                    ext in managedImageExtensions
                 }
                 .mapNotNull { path ->
                     val metadata = fileSystem.metadataOrNull(path)?.takeIf { it.isRegularFile } ?: return@mapNotNull null
@@ -154,103 +152,6 @@ class ImageAssetManager : IAssetRepository {
         } catch (e: IOException) {
             emptyList()
         }
-    }
-
-    /**
-     * Parse the destination of a Markdown link target, stripping optional
-     * angle brackets and optional whitespace-separated titles.
-     * Examples:
-     *   `./a_assets/img.png "caption"` -> `./a_assets/img.png`
-     *   `<./a_assets/my photo.png> "caption"` -> `./a_assets/my photo.png`
-     */
-    internal fun parseMarkdownLinkTarget(raw: String): String? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
-        if (trimmed.startsWith('<')) {
-            val end = trimmed.indexOf('>')
-            return if (end > 1) trimmed.substring(1, end) else null
-        }
-        // Strip optional title: whitespace followed by a quoted string at the end.
-        val titleRegex = """\s+(".*"|'.*'|\(.*\))\s*$""".toRegex()
-        return trimmed.replace(titleRegex, "").trim().ifEmpty { null }
-    }
-
-    /**
-     * Extract image references from markdown content.
-     * Supports: ![](path), ![alt](path), <img src="path">
-     */
-    fun extractImageReferences(content: String): Set<String> {
-        val references = mutableSetOf<String>()
-
-        // Inline images — target may contain escaped parentheses like `img\(1\).png`.
-        val markdownImageRegex = """!\[[^\]]*\]\(((?:\\.|[^()])*)\)""".toRegex()
-        markdownImageRegex.findAll(content).forEach { match ->
-            parseMarkdownLinkTarget(match.groupValues[1])?.let { references.add(unescapeMarkdown(it)) }
-        }
-
-        // Reference-style definitions and usages: [id]: target + ![alt][id]
-        val definitions = mutableMapOf<String, String>()
-        val definitionRegex = """(?m)^\s{0,3}\[([^\]]+)\]:\s*(\S+)""".toRegex()
-        definitionRegex.findAll(content).forEach { match ->
-            definitions[match.groupValues[1].trim().lowercase()] = match.groupValues[2]
-        }
-        val referenceImageRegex = """!\[[^\]]*\]\[([^\]]*)\]""".toRegex()
-        referenceImageRegex.findAll(content).forEach { match ->
-            definitions[match.groupValues[1].trim().lowercase()]?.let { references.add(unescapeMarkdown(it)) }
-        }
-
-        // Match <img src="path"> with arbitrary whitespace inside the tag.
-        val htmlImageRegex = """<img\s[^>]*src\s*=\s*["']([^"']+)["']""".toRegex(RegexOption.IGNORE_CASE)
-        htmlImageRegex.findAll(content).forEach { match ->
-            references.add(match.groupValues[1])
-        }
-
-        return references
-    }
-
-    internal fun percentDecode(value: String): String {
-        if ('%' !in value) return value
-        val out = StringBuilder()
-        var i = 0
-        while (i < value.length) {
-            val c = value[i]
-            if (c == '%' && i + 2 < value.length + 1 && i + 2 <= value.length - 1 && value.substring(i + 1, i + 3).toIntOrNull(16) != null) {
-                // Collect the contiguous percent-encoded byte run and decode it as one
-                // sequence — splitting it would corrupt multi-byte UTF-8 characters.
-                val bytes = ArrayList<Byte>()
-                var j = i
-                while (j + 2 < value.length + 1 && j + 2 <= value.length - 1 && value[j] == '%') {
-                    val parsed = value.substring(j + 1, j + 3).toIntOrNull(16)
-                    if (parsed == null) break
-                    bytes.add(parsed.toByte())
-                    j += 3
-                }
-                out.append(runCatching { bytes.toByteArray().decodeToString() }.getOrElse { value.substring(i, j) })
-                i = j
-            } else {
-                // Append untouched pieces as-is — never re-encode single chars, which
-                // would split surrogate pairs.
-                out.append(c)
-                i++
-            }
-        }
-        return out.toString()
-    }
-
-    private fun unescapeMarkdown(target: String): String {
-        if ('\\' !in target) return target
-        val out = StringBuilder()
-        var i = 0
-        while (i < target.length) {
-            if (target[i] == '\\' && i + 1 < target.length) {
-                out.append(target[i + 1])
-                i += 2
-            } else {
-                out.append(target[i])
-                i++
-            }
-        }
-        return out.toString()
     }
 
     /**
@@ -272,12 +173,31 @@ class ImageAssetManager : IAssetRepository {
 
     private fun isFileNameChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_' || c == '-' || c == '.'
 
+    private fun hasOtherOwner(filePath: Path): Boolean {
+        // Older notebooks can have several notes sharing a stem. Renamed notes
+        // can also retain links to this directory under their former name.
+        val parent = filePath.parent ?: ".".toPath()
+        val directory = getAssetsFolderPath(filePath)
+        for (sibling in fileSystem.list(parent)) {
+            if (sibling == filePath || !isNoteFileName(sibling.name)) continue
+            val metadata = fileSystem.metadata(sibling)
+            if (metadata.isDirectory) continue
+            if (getAssetsFolderPath(sibling) == directory) return true
+            if (!metadata.isRegularFile || metadata.symlinkTarget != null) return true
+            val otherText = fileSystem.read(sibling) { readUtf8() }
+            if (directory.name in percentDecode(unescapeMarkdown(otherText))) return true
+        }
+        return false
+    }
+
     /**
      * Find orphaned images (in assets folder but not referenced in markdown).
      */
     override suspend fun findOrphanedAssets(filePath: Path, content: String): List<AssetInfo> =
         withContext(Dispatchers.Default) {
             val allAssets = listAssets(filePath)
+            if (allAssets.isEmpty()) return@withContext emptyList()
+            if (hasOtherOwner(filePath)) return@withContext emptyList()
             val references = extractImageReferences(content)
             // Scan surfaces computed once per pass: the raw text plus an unescaped and
             // percent-decoded copy, so exact-token protection also covers references
@@ -311,9 +231,9 @@ class ImageAssetManager : IAssetRepository {
         false
     }
 
-    override suspend fun deleteAsset(assetPath: Path): Boolean = withContext(Dispatchers.Default) {
+    override suspend fun deleteAsset(filePath: Path, assetPath: Path): Boolean = withContext(Dispatchers.Default) {
         com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
-            deleteAssetLocked(assetPath)
+            assetPath.parent == getAssetsFolderPath(filePath) && !hasOtherOwner(filePath) && deleteAssetLocked(assetPath)
         }
     }
 
@@ -360,7 +280,7 @@ class ImageAssetManager : IAssetRepository {
             fileSystem.list(assetsPath)
                 .filter { path ->
                     val ext = path.name.substringAfterLast(".", "").lowercase()
-                    ext in imageExtensions
+                    ext in managedImageExtensions
                 }
                 .sumOf { path ->
                     fileSystem.metadataOrNull(path)?.takeIf { it.isRegularFile }?.size ?: 0L

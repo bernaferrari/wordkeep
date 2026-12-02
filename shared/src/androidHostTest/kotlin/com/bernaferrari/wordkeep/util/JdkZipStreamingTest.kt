@@ -25,6 +25,24 @@ class JdkZipStreamingTest {
     }
 
     @Test
+    fun renamedNoteIncludesOnlyReferencedImagesFromItsFormerFolder() {
+        val root = Files.createTempDirectory("renamed-note").toFile()
+        try {
+            val old = File(root, "trip_assets").apply { mkdirs() }
+            File(old, "image.png").writeBytes(byteArrayOf(42))
+            File(old, "other.png").writeBytes(byteArrayOf(24))
+            val note = File(root, "holiday.md").apply { writeText("![photo](./trip_assets/image.png)") }
+            val output = java.io.ByteArrayOutputStream()
+            JdkZipStreaming.writeNoteArchive(note, File(root, "holiday_assets"), output)
+            val entries = unzip(output.toByteArray())
+            assertEquals(setOf("holiday.md", "trip_assets/image.png"), entries.keys)
+            assertContentEquals(byteArrayOf(42), entries["trip_assets/image.png"])
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun symlinkEscapeAndNestedFiles_exactNamesAndBytesNoOutsideEntries() {
         val root = Files.createTempDirectory("ziptest").toFile()
         try {

@@ -1,5 +1,7 @@
 package com.bernaferrari.wordkeep.ui.viewmodel.filebrowser
 
+import com.bernaferrari.wordkeep.data.repository.DocumentRenameRecovery
+import com.bernaferrari.wordkeep.domain.repository.DocumentRenameResult
 import com.bernaferrari.wordkeep.data.repository.FileRepository
 import com.bernaferrari.wordkeep.domain.repository.FileInfo
 import com.bernaferrari.wordkeep.domain.repository.FileSortOrder
@@ -188,7 +190,7 @@ class FileBrowserFilterSortTest {
         fixture.metadata.upsertFromPath(source.toString(), 1)
         fixture.favorites.addFavorite(source.toString())
 
-        val renamed = fixture.operations.renameFile(source, "renamed.md")
+        val renamed = (fixture.operations.renameFile(source, "renamed.md") as DocumentRenameResult.Renamed).path
 
         assertNotNull(renamed)
         assertEquals("/notes/renamed.md", renamed.toString())
@@ -223,7 +225,7 @@ class FileBrowserFilterSortTest {
         fixture.settings.setQuickNoteFilePath("/Notebook/folder/quicknote.md")
         fixture.settings.setTodoFilePath("/Notebook/folder/todo.txt")
 
-        val renamed = fixture.operations.renameFile(folder, "renamed")
+        val renamed = (fixture.operations.renameFile(folder, "renamed") as DocumentRenameResult.Renamed).path
 
         assertNotNull(renamed)
         assertEquals("/Notebook/renamed", renamed.toString())
@@ -237,6 +239,26 @@ class FileBrowserFilterSortTest {
         )
         assertEquals("/Notebook/renamed/quicknote.md", fixture.settings.getQuickNoteFilePath.first())
         assertEquals("/Notebook/renamed/todo.txt", fixture.settings.getTodoFilePath.first())
+    }
+
+    @Test
+    fun folderRenameCanRecoverNestedMetadataAfterRestart() = runTest {
+        val fixture = operationsFixture()
+        val folder = "/notes/trip".toPath()
+        val source = folder / "journal.md"
+        fixture.fileSystem.createDirectories(folder)
+        fixture.fileSystem.write(source) { writeUtf8("day one") }
+        fixture.metadata.upsertFromPath(source.toString(), 1)
+        fixture.metadata.setColor(source.toString(), 7)
+        fixture.metadata.failNextUpdatePath = true
+
+        val result = fixture.operations.renameFile(folder, "holiday") as DocumentRenameResult.Renamed
+        assertFalse(result.fullySynced)
+        val reopened = DocumentRenameRecovery.createForTesting(
+            fixture.fileSystem, fixture.settings, fixture.metadata, fixture.favorites,
+        )
+        assertTrue(reopened.recoverBeforeIndexing().isEmpty())
+        assertEquals(7, fixture.metadata.getNoteByPath((result.path / "journal.md").toString())?.color)
     }
 
     private fun file(
@@ -300,7 +322,7 @@ class FileBrowserFilterSortTest {
             metadata = metadata,
             favorites = favorites,
             settings = settings,
-            operations = FileBrowserOperations(fileRepository, favorites, metadata, settings, "/notes"),
+            operations = FileBrowserOperations(fileRepository, favorites, metadata, DocumentRenameRecovery.createForTesting(fileSystem, settings, metadata, favorites)),
         )
     }
 }

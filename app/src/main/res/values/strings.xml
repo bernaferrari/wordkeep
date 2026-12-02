@@ -477,4 +477,7 @@
     <string name="zero_width_space">Zero-width space</string>
     <string name="widget_no_recent_notes">No recent notes</string>
     <string name="widget_open_todo">Open to-do list</string>
+    <string name="import_edit_copy_title">Edit a notebook copy?</string>
+    <string name="import_edit_copy_message">Wordkeep will import this file into your notebook. Edits will be saved to that copy. The original stays with the source app.</string>
+    <string name="import_edit_copy_action">Import copy</string>
 </resources>

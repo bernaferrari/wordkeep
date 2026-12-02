@@ -465,9 +465,12 @@ internal class KeyValueFileSystem(
         }
     }
 
-    override fun list(dir: Path): List<Path> {
+    override fun list(dir: Path): List<Path> = children(dir, readIndex())
+
+    internal fun listAuthoritative(dir: Path): List<Path> = children(dir, readStrictIndex())
+
+    private fun children(dir: Path, index: FsIndex): List<Path> {
         val normalizedDir = normalizePath(dir)
-        val index = readIndex()
         if (normalizedDir in index.files) throw IOException("Not a directory: $dir")
         if (normalizedDir != "/" && normalizedDir !in index.directories) {
             throw FileNotFoundException("No such directory: $dir")

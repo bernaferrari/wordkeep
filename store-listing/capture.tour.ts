@@ -34,7 +34,11 @@ export default {
       // Search runs through every note, folders included, and marks each match.
       async search(d) { await open(d); await d.tap('Search notes'); await d.type('coffee'); await d.back(); },  // back hides the keyboard
       // The same notebook as a list: real file names, extensions and folders.
-      async files(d) { await open(d); await d.tap('Switch to list view'); },
+      async files(d) {
+        await open(d);
+        await d.tap('Notebook view options');
+        await d.tap('Switch to list view');
+      },
       async settings(d) { await open(d); await d.tap('Settings'); },
       dark: d => open(d, {theme: 'dark'}),
       'dark-editor': d => d.tap('Lisbon in May', {key: 'dark|Lisbon in May'}),

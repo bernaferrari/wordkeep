@@ -14,6 +14,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import com.bernaferrari.wordkeep.util.KeyValueFileSystem
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -36,37 +37,26 @@ class FileRepository(
 
     override suspend fun listFiles(directory: Path): List<FileInfo> =
         withContext(Dispatchers.Default) {
-            try {
-                if (!fileSystem.exists(directory)) {
-                    return@withContext emptyList()
-                }
-                val metadata = fileSystem.metadata(directory)
-                if (!metadata.isDirectory) {
-                    return@withContext emptyList()
-                }
+            val showHidden = settingsRepository.isFileBrowserShowHiddenFiles.first()
+            val sortOrder = settingsRepository.getFileBrowserSortOrder.first()
+            val foldersFirst = settingsRepository.isFileBrowserFolderFirst.first()
 
-                val showHidden = settingsRepository.isFileBrowserShowHiddenFiles.first()
-                val sortOrder = settingsRepository.getFileBrowserSortOrder.first()
-                val foldersFirst = settingsRepository.isFileBrowserFolderFirst.first()
-
-                val files = fileSystem.list(directory)
-
-                files
-                    .filter { path ->
-                        val name = path.name
-                        showHidden || !name.startsWith(".")
-                    }
-                    .mapNotNull { path ->
-                        getFileInfo(path)
-                    }
-                    .sortedWith(compareBy<FileInfo> { foldersFirst && !it.isDirectory }.then(sortOrder.comparator()))
-            } catch (e: IOException) {
-                emptyList()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                emptyList()
+            val fs = fileSystem
+            val files = if (fs is KeyValueFileSystem) {
+                noteFileMutations.withLock { fs.listAuthoritative(directory) }
+            } else {
+                fs.list(directory)
             }
+
+            files
+                .filter { path ->
+                    val name = path.name
+                    showHidden || !name.startsWith(".")
+                }
+                .mapNotNull { path ->
+                    readFileInfo(path, includePreview = true)
+                }
+                .sortedWith(compareBy<FileInfo> { foldersFirst && !it.isDirectory }.then(sortOrder.comparator()))
         }
 
     override suspend fun listFilesRecursively(directory: Path, includePreview: Boolean): List<FileInfo> =
@@ -109,42 +99,42 @@ class FileRepository(
     override suspend fun getFileInfo(path: Path): FileInfo? =
         withContext(Dispatchers.Default) { getFileInfo(path, includePreview = true) }
 
-    private fun getFileInfo(path: Path, includePreview: Boolean): FileInfo? {
-        return try {
-            if (!fileSystem.exists(path)) return null
-            val metadata = fileSystem.metadata(path)
+    private fun getFileInfo(path: Path, includePreview: Boolean): FileInfo? = try {
+        readFileInfo(path, includePreview)
+    } catch (_: IOException) {
+        null
+    }
 
-            val name = path.name
-            val dot = name.lastIndexOf('.')
-            val extension = if (dot > 0 && dot < name.lastIndex) name.substring(dot + 1) else ""
+    private fun readFileInfo(path: Path, includePreview: Boolean): FileInfo? {
+        val metadata = fileSystem.metadataOrNull(path) ?: return null
+        val name = path.name
+        val dot = name.lastIndexOf('.')
+        val extension = if (dot > 0 && dot < name.lastIndex) name.substring(dot + 1) else ""
 
-            val preview = if (includePreview && !metadata.isDirectory && isNoteFileName(name)) {
-                try {
-                    fileSystem.read(path) {
-                        val limit = 1500L
-                        request(limit + 1)
-                        val buffered = buffer.size
-                        val truncated = buffered > limit
-                        val bytes = readByteArray(minOf(buffered, limit))
-                        decodeUtf8Preview(bytes, truncated)
-                    }
-                } catch (e: Exception) {
-                    null
+        val preview = if (includePreview && !metadata.isDirectory && isNoteFileName(name)) {
+            try {
+                fileSystem.read(path) {
+                    val limit = 1500L
+                    request(limit + 1)
+                    val buffered = buffer.size
+                    val truncated = buffered > limit
+                    val bytes = readByteArray(minOf(buffered, limit))
+                    decodeUtf8Preview(bytes, truncated)
                 }
-            } else null
+            } catch (e: Exception) {
+                null
+            }
+        } else null
 
-            FileInfo(
-                path = path,
-                name = name,
-                isDirectory = metadata.isDirectory,
-                size = metadata.size ?: 0L,
-                lastModified = metadata.lastModifiedAtMillis ?: 0L,
-                extension = extension,
-                preview = preview
-            )
-        } catch (e: IOException) {
-            null
-        }
+        return FileInfo(
+            path = path,
+            name = name,
+            isDirectory = metadata.isDirectory,
+            size = metadata.size ?: 0L,
+            lastModified = metadata.lastModifiedAtMillis ?: 0L,
+            extension = extension,
+            preview = preview
+        )
     }
 
     override suspend fun createFile(parent: Path, name: String): Path? =
