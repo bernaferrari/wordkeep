@@ -1,8 +1,13 @@
 package com.bernaferrari.wordkeep.ui.viewmodel
 
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.SearchRefinement
 import com.bernaferrari.wordkeep.data.repository.DocumentRenameRecovery
 import com.bernaferrari.wordkeep.domain.repository.DocumentRenameResult
 import markor.shared.generated.resources.failed_to_rename
+import markor.shared.generated.resources.failed_to_save
+import markor.shared.generated.resources.failed_to_create_document
+import markor.shared.generated.resources.failed_to_create_folder
+import org.jetbrains.compose.resources.StringResource
 import markor.shared.generated.resources.rename_sync_pending
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -91,7 +96,7 @@ class FileBrowserViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
     val favorites: StateFlow<Set<String>> = favoritesRepository.favorites.stateIn(viewModelScope, SharingStarted.Lazily, emptySet())
     val recentFiles: StateFlow<List<String>> = favoritesRepository.recentFiles.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    private val foldersFirst = settingsRepository.isFileBrowserFolderFirst.stateIn(viewModelScope, SharingStarted.Lazily, true)
+    val foldersFirst = settingsRepository.isFileBrowserFolderFirst.stateIn(viewModelScope, SharingStarted.Lazily, true)
     val sortOrder: StateFlow<FileSortOrder> = settingsRepository.getFileBrowserSortOrder.stateIn(viewModelScope, SharingStarted.Lazily, FileSortOrder.NEWEST)
     val noteMetadataByPath: StateFlow<Map<String, NoteMetadata>> = noteMetadataRepository.observeNotes()
         .map { notes -> notes.associateBy { it.path } }
@@ -118,9 +123,9 @@ class FileBrowserViewModel(
      * notebook root (blank falls back to the default), and failures propagate to the
      * caller so the UI can distinguish failure from an empty notebook.
      */
-    internal suspend fun searchNotebook(path: String, query: String): NotebookSearchResult =
+    internal suspend fun searchNotebook(path: String, query: String, refinement: SearchRefinement): NotebookSearchResult =
         withContext(Dispatchers.Default) {
-            searchNotebookFiles(fileRepository, path.ifBlank { defaultNotebookPath }.toPath(), query)
+            searchNotebookFiles(fileRepository, path.ifBlank { defaultNotebookPath }.toPath(), query, refinement)
         }
 
     suspend fun loadFiles(path: String?): String {
@@ -155,6 +160,9 @@ class FileBrowserViewModel(
         }
         return resolvedPathString
     }
+
+    internal suspend fun loadPreview(file: FileInfo): String? =
+        fileRepository.getFileInfo(file.path)?.preview
 
     private suspend fun refreshFiles() {
         val path = currentPathString?.toPath() ?: return
@@ -206,33 +214,46 @@ class FileBrowserViewModel(
         }
     }
 
+    private fun runAction(
+        failure: StringResource = Res.string.failed_to_save,
+        action: suspend () -> Unit,
+    ) {
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                messageManager.error(getString(failure))
+            }
+        }
+    }
+
+    fun setFoldersFirst(enabled: Boolean) = runAction {
+        settingsRepository.setFileBrowserFolderFirst(enabled)
+    }
+
     fun createNewFile(
         parent: Path,
         name: String = "NewFile_${kotlin.random.Random.nextInt(1000)}.md",
         onCreated: ((Path) -> Unit)? = null
     ) {
-        viewModelScope.launch {
-            try {
-                if (currentPathString == null) currentPathString = parent.toString()
-                operations.createFile(parent, name)?.let { onCreated?.invoke(it) }
-                refreshFiles()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+        runAction(Res.string.failed_to_create_document) {
+            if (currentPathString == null) currentPathString = parent.toString()
+            val created = operations.createFile(parent, name)
+            if (created == null) messageManager.error(getString(Res.string.failed_to_create_document))
+            else onCreated?.invoke(created)
+            refreshFiles()
         }
     }
 
     fun createNewFolder(parent: Path, name: String) {
-        viewModelScope.launch {
-            try {
-                if (currentPathString == null) currentPathString = parent.toString()
-                operations.createFolder(parent, name)
-                refreshFiles()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
+        runAction(Res.string.failed_to_create_folder) {
+            if (currentPathString == null) currentPathString = parent.toString()
+            if (operations.createFolder(parent, name) == null) {
+                messageManager.error(getString(Res.string.failed_to_create_folder))
             }
+            refreshFiles()
         }
     }
 
@@ -273,13 +294,8 @@ class FileBrowserViewModel(
     }
 
     fun toggleFavorite(path: String) {
-        viewModelScope.launch {
-            try {
-                favoritesRepository.toggleFavorite(path)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+        runAction {
+            favoritesRepository.toggleFavorite(path)
         }
     }
 
@@ -287,14 +303,9 @@ class FileBrowserViewModel(
         val paths = selectionController.selectedFiles.value.map { it.toString() }
         if (paths.isEmpty()) return
         val removeFromFavorites = paths.all(favorites.value::contains)
-        viewModelScope.launch {
-            try {
-                paths.forEach { path ->
-                    if (removeFromFavorites) favoritesRepository.removeFavorite(path) else favoritesRepository.addFavorite(path)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
+        runAction {
+            paths.forEach { path ->
+                if (removeFromFavorites) favoritesRepository.removeFavorite(path) else favoritesRepository.addFavorite(path)
             }
         }
     }
@@ -319,25 +330,12 @@ class FileBrowserViewModel(
             clearSelection()
         }
         _filterMode.value = mode
-        viewModelScope.launch {
-            try {
-                refreshFiles()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
-        }
+        viewModelScope.launch { refreshFiles() }
     }
 
     fun setSortOrder(order: FileSortOrder) {
-        viewModelScope.launch {
-            try {
-                settingsRepository.setFileBrowserSortOrder(order)
-                refreshFiles()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+        runAction {
+            settingsRepository.setFileBrowserSortOrder(order)
         }
     }
 
@@ -359,41 +357,26 @@ class FileBrowserViewModel(
     )
 
     fun togglePin(path: Path) {
-        viewModelScope.launch {
-            try {
-                noteMetadataRepository.togglePinned(path.toString(), nowMillis())
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+        runAction {
+            noteMetadataRepository.togglePinned(path.toString(), nowMillis())
         }
     }
 
     fun setLabels(path: String, labels: List<String>) {
-        viewModelScope.launch {
-            try {
-                operations.setLabels(path, labels)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+        runAction {
+            operations.setLabels(path, labels)
         }
     }
 
     fun setColorForSelectedFiles(color: Int?) {
-        viewModelScope.launch {
-            try {
-                val selected = selectionController.selectedFiles.value.toList()
-                if (selected.isEmpty()) {
-                    clearSelection()
-                    return@launch
-                }
-                operations.setColorForFiles(selected, color)
+        runAction {
+            val selected = selectionController.selectedFiles.value.toList()
+            if (selected.isEmpty()) {
                 clearSelection()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
+                return@runAction
             }
+            operations.setColorForFiles(selected, color)
+            clearSelection()
         }
     }
 }

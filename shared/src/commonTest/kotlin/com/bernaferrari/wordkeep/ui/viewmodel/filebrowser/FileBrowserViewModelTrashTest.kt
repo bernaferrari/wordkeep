@@ -56,6 +56,23 @@ class FileBrowserViewModelTrashTest {
     }
 
     @Test
+    fun openingAFolderLoadsOnlyItsRowsAndResolvesTheirPreviews() = runTest(dispatcher) {
+        val (viewModel, fs) = fixture()
+        val folder = "/Notebook/trips".toPath()
+        fs.createDirectories(folder)
+        fs.write(folder / "plans.md") { writeUtf8("train at noon") }
+        viewModel.loadFiles(null)
+        assertEquals(folder, viewModel.files.value.single().path)
+        viewModel.loadFiles(folder.toString())
+        val note = viewModel.files.value.single()
+        assertEquals(folder / "plans.md", note.path)
+        assertEquals(null, note.preview)
+        assertEquals("train at noon", viewModel.loadPreview(note))
+        viewModel.loadFiles(null)
+        assertEquals(folder, viewModel.files.value.single().path)
+    }
+
+    @Test
     fun switchingToTrashFilter_clearsExistingSelection() = runTest(dispatcher) {
         val (viewModel, fs) = fixture()
         fs.write("/Notebook/note.md".toPath()) { writeUtf8("content") }

@@ -36,11 +36,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.runtime.produceState
+import com.bernaferrari.wordkeep.domain.model.isNoteFileName
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -194,7 +196,7 @@ fun FileBrowserContent(
             cachedDisplayedFiles = displayedFiles
         }
     }
-    val loadedFiles =
+    val visibleFiles =
         if (displayedFiles.isEmpty() && isLoading && cachedDisplayedFiles.isNotEmpty()) {
             cachedDisplayedFiles
         } else {
@@ -202,16 +204,12 @@ fun FileBrowserContent(
         }
 
     val showNoteGrid = isGridView && filterMode != FileFilterMode.TRASH
-    val (gridFolders, gridNotes) = remember(loadedFiles, showNoteGrid) {
-        if (showNoteGrid) loadedFiles.partition { it.isDirectory } else emptyList<FileInfo>() to emptyList()
-    }
-    val visibleFiles = remember(loadedFiles, gridFolders, gridNotes, showNoteGrid) {
-        if (showNoteGrid) gridFolders + gridNotes else loadedFiles
-    }
 
-    fun openGridFile(file: FileInfo) {
+    fun openFile(file: FileInfo) {
         if (isSelectionMode) {
             viewModel.toggleSelection(file.path)
+        } else if (filterMode == FileFilterMode.TRASH) {
+            viewModel.restoreFile(file.path)
         } else if (file.isDirectory) {
             currentPath = file.path.toString()
         } else {
@@ -221,7 +219,19 @@ fun FileBrowserContent(
     }
 
     // Keyboard navigation state
-    var keyboardSelectedIndex by remember(showNoteGrid, currentPath, filterMode) { mutableStateOf(-1) }
+    var keyboardSelectedIndex by remember(showNoteGrid, currentPath, filterMode, visibleFiles) { mutableStateOf(-1) }
+
+    val gridState = rememberLazyStaggeredGridState()
+    val listState = rememberLazyListState()
+    LaunchedEffect(keyboardSelectedIndex) {
+        val index = keyboardSelectedIndex
+        if (index !in visibleFiles.indices) return@LaunchedEffect
+        if (showNoteGrid) {
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == index }) gridState.scrollToItem(index)
+        } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+            listState.scrollToItem(index)
+        }
+    }
 
     val canNavigateToParent = remember(currentPath, rootPath) {
         val current = normalizePath(currentPath)
@@ -295,17 +305,8 @@ fun FileBrowserContent(
                     }
                     // Enter to open file
                     event.key == Key.Enter && event.type == KeyEventType.KeyDown -> {
-                        if (keyboardSelectedIndex in visibleFiles.indices) {
-                            val file = visibleFiles[keyboardSelectedIndex]
-                            if (filterMode == FileFilterMode.TRASH) {
-                                viewModel.restoreFile(file.path)
-                            } else if (file.isDirectory) {
-                                currentPath = file.path.toString()
-                            } else {
-                                viewModel.recordFileAccess(file.path.toString())
-                                onNavigateToEditor(file.path.toString(), false)
-                            }
-                        }
+                        val file = visibleFiles.getOrNull(keyboardSelectedIndex) ?: return@onPreviewKeyEvent false
+                        openFile(file)
                         true
                     }
                     // Escape to deselect
@@ -440,153 +441,65 @@ fun FileBrowserContent(
             } else {
                 if (showNoteGrid) {
                     LazyVerticalStaggeredGrid(
+                        state = gridState,
                         columns = StaggeredGridCells.Adaptive(gridMinCellWidthDp.dp),
-                        contentPadding = PaddingValues(
-                            top = 16.dp,
-                            start = 16.dp,
-                            end = 16.dp,
-                            bottom = 16.dp
-                        ),
+                        contentPadding = PaddingValues(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalItemSpacing = 12.dp,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        if (gridFolders.isNotEmpty()) {
-                            item(key = "folders", span = StaggeredGridItemSpan.FullLine) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    itemsIndexed(gridFolders, key = { _, file -> file.path.toString() }) { _, file ->
-                                        FileGridItem(
-                                            file = file,
-                                            isSelected = file.path in selectedFiles,
-                                            selectionMode = isSelectionMode,
-                                            isPinned = false,
-                                            isFavorite = false,
-                                            onClick = { openGridFile(file) },
-                                            onLongClick = { if (!isSelectionMode) viewModel.enterSelectionMode(file.path) },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        itemsIndexed(gridNotes, key = { _, file -> file.path.toString() }) { _, file ->
-                            val isSelected = selectedFiles.contains(file.path)
-                            val isFavorite = favorites.contains(file.path.toString())
-                            Box {
-                                val noteLabels =
-                                    noteMetadataByPath[file.path.toString()]?.labels?.map { it.name }
-                                        ?: emptyList()
-                                FileGridItem(
-                                    file = file,
-                                    isSelected = isSelected,
-                                    selectionMode = isSelectionMode,
-                                    onClick = { openGridFile(file) },
-                                    isPinned = noteMetadataByPath[file.path.toString()]?.pinned == true,
-                                    isFavorite = isFavorite,
-                                    color = noteMetadataByPath[file.path.toString()]?.color,
-                                    imagePreviewUrl = noteMetadataByPath[file.path.toString()]?.imagePreviewUrl,
-                                    labels = noteLabels,
-                                    onLongClick = {
-                                        if (!isSelectionMode) {
-                                            viewModel.enterSelectionMode(file.path)
-                                        }
-                                    },
-                                )
-                            }
+                        itemsIndexed(visibleFiles, key = { _, file -> file.path.toString() }) { index, file ->
+                            val note = noteMetadataByPath[file.path.toString()]
+                            FileGridItem(
+                                file = fileWithPreview(file, viewModel),
+                                isSelected = file.path in selectedFiles,
+                                isKeyboardSelected = index == keyboardSelectedIndex,
+                                selectionMode = isSelectionMode,
+                                onClick = { openFile(file) },
+                                isPinned = note?.pinned == true,
+                                isFavorite = file.path.toString() in favorites,
+                                color = note?.color,
+                                imagePreviewUrl = note?.imagePreviewUrl,
+                                labels = note?.labels?.map { it.name }.orEmpty(),
+                                onLongClick = { if (!isSelectionMode) viewModel.enterSelectionMode(file.path) },
+                            )
                         }
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(
-                            top = 16.dp,
-                            bottom = 16.dp,
-                            start = 16.dp,
-                            end = 16.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        state = listState,
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(visibleFiles, key = { _, file -> file.path.toString() }) { index, file ->
-                            val isSelected = selectedFiles.contains(file.path)
-                            val isFavorite = favorites.contains(file.path.toString())
-                            // Wrap with swipe actions (not in selection mode)
-                            if (!isSelectionMode && !file.isDirectory && filterMode != FileFilterMode.TRASH) {
-                                SwipeableFileCard(
-                                    isFavorite = isFavorite,
-                                    onToggleFavorite = {
-                                        viewModel.toggleFavorite(file.path.toString())
-                                    },
-                                    onDelete = {
-                                        action = FileAction(file, FileActionKind.Delete)
-                                    }
-                                ) {
-                                    FileItem(
-                                        file = file,
-                                        isSelected = isSelected,
-                                        selectionMode = isSelectionMode,
-                                        isFavorite = isFavorite,
-                                        noteColor = noteMetadataByPath[file.path.toString()]?.color,
-                                        preview = noteMetadataByPath[file.path.toString()]?.preview,
-                                        onClick = {
-                                            viewModel.recordFileAccess(file.path.toString())
-                                            onNavigateToEditor(file.path.toString(), false)
-                                        },
-                                        onLongClick = {
-                                            viewModel.enterSelectionMode(file.path)
-                                        },
-                                        onMoreClick = {
-                                            action = FileAction(file, FileActionKind.Menu)
-                                        },
-                                        onToggleFavorite = {
-                                            viewModel.toggleFavorite(file.path.toString())
-                                        },
-                                        isKeyboardSelected = index == keyboardSelectedIndex
-                                    )
-                                }
-                            } else {
-                                val isTrashMode = filterMode == FileFilterMode.TRASH
-
+                            val trash = filterMode == FileFilterMode.TRASH
+                            val favorite = file.path.toString() in favorites
+                            val note = noteMetadataByPath[file.path.toString()]
+                            val toggleFavorite = { viewModel.toggleFavorite(file.path.toString()) }
+                            val delete = { action = FileAction(file, FileActionKind.Delete) }
+                            val row: @Composable () -> Unit = {
                                 FileItem(
-                                    file = file,
-                                    isSelected = isSelected,
+                                    file = fileWithPreview(file, viewModel),
+                                    isSelected = file.path in selectedFiles,
                                     selectionMode = isSelectionMode,
-                                    isFavorite = false,
-                                    noteColor = noteMetadataByPath[file.path.toString()]?.color,
-                                    preview = noteMetadataByPath[file.path.toString()]?.preview,
-                                    onClick = {
-                                        if (isSelectionMode) {
-                                            viewModel.toggleSelection(file.path)
-                                        } else if (isTrashMode) {
-                                            // Restore file from trash
-                                            viewModel.restoreFile(file.path)
-                                        } else {
-                                            if (file.isDirectory) {
-                                                currentPath = file.path.toString()
-                                            } else {
-                                                viewModel.recordFileAccess(file.path.toString())
-                                                onNavigateToEditor(file.path.toString(), false)
-                                            }
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (!isSelectionMode) {
-                                            viewModel.enterSelectionMode(file.path)
-                                        }
-                                    },
-                                    onMoreClick = {
-                                        action = FileAction(file, FileActionKind.Menu)
-                                    },
-                                    onToggleFavorite = {
-                                        viewModel.toggleFavorite(file.path.toString())
-                                    },
-                                    isTrashMode = isTrashMode,
-                                    onRestore = {
-                                        viewModel.restoreFile(file.path)
-                                    },
-                                    onDeletePermanently = {
-                                        action = FileAction(file, FileActionKind.Delete)
-                                    },
-                                    isKeyboardSelected = index == keyboardSelectedIndex
+                                    isFavorite = !trash && favorite,
+                                    noteColor = note?.color,
+                                    preview = note?.preview,
+                                    onClick = { openFile(file) },
+                                    onLongClick = { if (!isSelectionMode) viewModel.enterSelectionMode(file.path) },
+                                    onMoreClick = { action = FileAction(file, FileActionKind.Menu) },
+                                    onToggleFavorite = toggleFavorite,
+                                    isTrashMode = trash,
+                                    onRestore = { viewModel.restoreFile(file.path) },
+                                    onDeletePermanently = delete,
+                                    isKeyboardSelected = index == keyboardSelectedIndex,
                                 )
+                            }
+                            if (!isSelectionMode && !file.isDirectory && !trash) {
+                                SwipeableFileCard(favorite, toggleFavorite, delete) { row() }
+                            } else {
+                                row()
                             }
                         }
                     }
@@ -736,4 +649,14 @@ fun FileBrowserContent(
             }
         }
     }
+}
+
+/** Called only for composed rows so opening a folder doesn't read every note. */
+@Composable
+private fun fileWithPreview(file: FileInfo, viewModel: FileBrowserViewModel): FileInfo {
+    if (file.isDirectory || file.preview != null || !isNoteFileName(file.name)) return file
+    val preview by produceState<String?>(null, file) {
+        value = viewModel.loadPreview(file)
+    }
+    return file.copy(preview = preview)
 }

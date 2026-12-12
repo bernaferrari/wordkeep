@@ -1,6 +1,5 @@
 package com.bernaferrari.wordkeep.domain.model
 
-import com.bernaferrari.wordkeep.data.local.db.titleFromPath
 import okio.Path
 
 data class Document(

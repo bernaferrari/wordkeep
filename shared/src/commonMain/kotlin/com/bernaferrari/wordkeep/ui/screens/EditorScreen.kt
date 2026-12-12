@@ -107,7 +107,7 @@ fun EditorScreen(
     val document = viewModel.document
     val activeFilePath = document?.path?.toString() ?: filePath
     val content = viewModel.content
-    val titleInput = if (document == null) com.bernaferrari.wordkeep.data.local.db.titleFromPath(filePath)
+    val titleInput = if (document == null) com.bernaferrari.wordkeep.domain.model.titleFromPath(filePath)
     else viewModel.titleInput
     var initialAutoFocusConsumed by remember(filePath, effectiveSessionId) { mutableStateOf(false) }
     var isFocusMode by remember(filePath, effectiveSessionId) { mutableStateOf(false) }

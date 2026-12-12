@@ -3,6 +3,7 @@ package com.bernaferrari.wordkeep.ui.viewmodel.filebrowser
 import com.bernaferrari.wordkeep.domain.repository.FileInfo
 import com.bernaferrari.wordkeep.ui.components.UserMessageManager
 import kotlinx.coroutines.flow.MutableStateFlow
+import markor.shared.generated.resources.metadata_sync_failed
 import markor.shared.generated.resources.Res
 import markor.shared.generated.resources.deleted_permanently
 import markor.shared.generated.resources.failed_to_delete_permanently
@@ -18,6 +19,7 @@ import markor.shared.generated.resources.some_items_not_deleted
 import markor.shared.generated.resources.trash_emptied
 import okio.Path
 import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.StringResource
 
 internal class FileBrowserActionController(
     private val operations: FileBrowserOperations,
@@ -28,13 +30,17 @@ internal class FileBrowserActionController(
     private val loadTrashFiles: suspend () -> Unit,
     private val clearSelection: () -> Unit,
 ) {
+    private suspend fun reportResult(synced: Boolean, success: StringResource) {
+        if (synced) messageManager.success(getString(success))
+        else messageManager.error(getString(Res.string.metadata_sync_failed))
+    }
+
     suspend fun deleteFile(path: Path, isTrashMode: Boolean) {
         try {
             if (isTrashMode) {
                 trashFiles.value = trashFiles.value.filterNot { it.path == path }
                 if (operations.deleteTrashEntry(path)) {
-                    operations.removeTrashMetadata(path)
-                    messageManager.success(getString(Res.string.deleted_permanently))
+                    reportResult(operations.removeTrashMetadata(path), Res.string.deleted_permanently)
                 } else {
                     messageManager.error(getString(Res.string.failed_to_delete_permanently))
                 }
@@ -42,8 +48,7 @@ internal class FileBrowserActionController(
                 files.value = files.value.filterNot { it.path == path }
                 val destination = operations.moveToTrash(path)
                 if (destination != null) {
-                    operations.moveNoteMetadata(path, destination)
-                    messageManager.success(getString(Res.string.moved_to_trash))
+                    reportResult(operations.moveNoteMetadata(path, destination), Res.string.moved_to_trash)
                 } else {
                     messageManager.error(getString(Res.string.failed_to_move_to_trash))
                 }
@@ -60,13 +65,11 @@ internal class FileBrowserActionController(
         try {
             val destination = operations.restoreFromTrash(path)
             if (destination != null) {
-                operations.moveNoteMetadata(path, destination)
-                messageManager.success(getString(Res.string.file_restored))
+                reportResult(operations.moveNoteMetadata(path, destination), Res.string.file_restored)
             } else {
                 messageManager.error(getString(Res.string.failed_to_restore_file))
             }
             refreshFiles()
-            loadTrashFiles()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -77,9 +80,12 @@ internal class FileBrowserActionController(
     suspend fun emptyTrash() {
         try {
             val result = operations.emptyTrash()
-            result.deletedPaths.forEach { operations.removeTrashMetadata(it) }
+            var synced = true
+            for (path in result.deletedPaths) {
+                if (!operations.removeTrashMetadata(path)) synced = false
+            }
             if (result.skipped == 0) {
-                messageManager.success(getString(Res.string.trash_emptied))
+                reportResult(synced, Res.string.trash_emptied)
             } else {
                 messageManager.info(getString(Res.string.trash_entries_skipped, result.skipped))
             }
@@ -98,17 +104,20 @@ internal class FileBrowserActionController(
         }
         try {
             var failures = 0
+            var synced = true
             val selectedSet = selected.toSet()
             if (isTrashMode) {
                 trashFiles.value = trashFiles.value.filterNot { it.path in selectedSet }
                 selected.forEach { path ->
-                    if (operations.deleteTrashEntry(path)) operations.removeTrashMetadata(path) else failures++
+                    if (!operations.deleteTrashEntry(path)) failures++
+                    else if (!operations.removeTrashMetadata(path)) synced = false
                 }
             } else {
                 files.value = files.value.filterNot { it.path in selectedSet }
                 selected.forEach { path ->
                     val destination = operations.moveToTrash(path)
-                    if (destination == null) failures++ else operations.moveNoteMetadata(path, destination)
+                    if (destination == null) failures++
+                    else if (!operations.moveNoteMetadata(path, destination)) synced = false
                 }
             }
             clearSelection()
@@ -116,7 +125,7 @@ internal class FileBrowserActionController(
             if (failures > 0) {
                 messageManager.error(getString(Res.string.some_items_not_deleted))
             } else {
-                messageManager.success(getString(if (isTrashMode) Res.string.deleted_permanently else Res.string.moved_to_trash))
+                reportResult(synced, if (isTrashMode) Res.string.deleted_permanently else Res.string.moved_to_trash)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

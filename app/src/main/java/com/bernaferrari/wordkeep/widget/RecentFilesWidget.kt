@@ -137,7 +137,7 @@ private fun RecentFileRow(path: String, intent: Intent) {
 
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
-                text = com.bernaferrari.wordkeep.data.local.db.titleFromPath(path),
+                text = com.bernaferrari.wordkeep.domain.model.titleFromPath(path),
                 style = TextStyle(
                     fontWeight = FontWeight.Medium,
                     fontSize = 13.sp,

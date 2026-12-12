@@ -261,20 +261,41 @@ class NotebookSearchTest {
     }
 
     @Test
-    fun resultCapNeverExcludesHigherRankedNames() = runTest {
+    fun refiningSkipsOnlyUnchangedMissesAndRechecksNewOrModifiedNotes() = runTest {
         val fixture = Fixture()
-        // 85 older body-only hits plus one newer prefix-name hit: the cap must evict
-        // body hits, never the higher-ranked name hit despite it being processed last
-        // in the oldest-first write order here.
+        fixture.write("one.md", "nothing")
+        fixture.write("two.md", "other")
+        fixture.write("three.md", "needle")
+        val reads = mutableListOf<String>()
+        val repo = object : IFileRepository by fixture.repo {
+            override suspend fun readText(path: Path): String? {
+                reads.add(path.name)
+                return fixture.repo.readText(path)
+            }
+        }
+        val refinement = SearchRefinement()
+        searchNotebook(repo, fixture.root, "nee", refinement)
+        reads.clear()
+        fixture.write("two.md", "needle")
+        fixture.write("four.md", "needle")
+        val result = searchNotebook(repo, fixture.root, "needle", refinement)
+        assertEquals(3, result.files.size)
+        assertEquals(setOf("two.md", "three.md", "four.md"), reads.toSet())
+        assertEquals("one.md", searchNotebook(repo, fixture.root, "nothing", refinement).files.single().name)
+    }
+
+    @Test
+    fun allMatchesAreReturnedInRankOrder() = runTest {
+        val fixture = Fixture()
         repeat(85) { fixture.write("body$it.md", "needle in body") }
         fixture.write("needle-prefix.md", "nothing")
 
         val result = searchNotebook(fixture.repo, fixture.root, "needle")
 
-        assertEquals(80, result.files.size)
+        assertEquals(86, result.files.size)
         assertEquals("needle-prefix.md", result.files.first().name,
-            "the highest-ranked hit must lead regardless of cap pressure")
-        assertTrue(result.files.none { it.name == "body0.md" }, "oldest body hits are evicted first")
+            "filename hits lead")
+        assertEquals("body0.md", result.files.last().name)
         assertEquals("body84.md", result.files[1].name, "newer body hits lead their tier")
     }
 

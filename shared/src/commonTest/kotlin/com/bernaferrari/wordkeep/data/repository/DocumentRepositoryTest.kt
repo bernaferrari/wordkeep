@@ -26,6 +26,20 @@ import kotlin.test.assertTrue
 
 class DocumentRepositoryTest {
     @Test
+    fun invalidBytesCannotBeOpenedOrOverwritten() = runTest {
+        val fixture = documentFixture()
+        val path = fixture.root / "example.md"
+        for (bytes in listOf(byteArrayOf(-119, 80, 78, 71), byteArrayOf(65, 0, 66))) {
+            fixture.fs.write(path) { write(bytes) }
+            assertNull(fixture.documents.loadDocument(path))
+            assertIs<DocumentSaveResult.Failed>(
+                fixture.documents.saveDocument(fixture.document(path, "old"), "edited", ConflictPolicy.OVERWRITE)
+            )
+            kotlin.test.assertContentEquals(bytes, fixture.fs.read(path) { readByteArray() })
+        }
+    }
+
+    @Test
     fun saveDocument_updatesFileAndMetadata() = runTest {
         val fixture = documentFixture()
         val path = fixture.writeNote("note.md", "old")

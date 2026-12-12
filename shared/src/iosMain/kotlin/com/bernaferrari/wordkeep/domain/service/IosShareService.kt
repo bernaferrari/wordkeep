@@ -59,12 +59,11 @@ class IosShareService : ShareService {
 
     override fun shareMarkdownWithAssets(
         markdownPath: Path,
-        assetsFolderPath: Path,
         title: String?
     ) {
         // Strict archive: a missing note or unreadable asset tree fails the export
         // instead of silently substituting a partial zip or bare markdown.
-        val zipBytes = com.bernaferrari.wordkeep.util.noteArchiveBytes(markdownPath, assetsFolderPath)
+        val zipBytes = com.bernaferrari.wordkeep.util.noteArchiveBytes(markdownPath)
         shareFile(zipArchiveNameFor(markdownPath.name), zipBytes, title, "application/zip")
     }
 

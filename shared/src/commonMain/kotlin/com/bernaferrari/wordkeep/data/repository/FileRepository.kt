@@ -54,7 +54,7 @@ class FileRepository(
                     showHidden || !name.startsWith(".")
                 }
                 .mapNotNull { path ->
-                    readFileInfo(path, includePreview = true)
+                    readFileInfo(path, includePreview = false)
                 }
                 .sortedWith(compareBy<FileInfo> { foldersFirst && !it.isDirectory }.then(sortOrder.comparator()))
         }
@@ -156,6 +156,7 @@ class FileRepository(
 
     override suspend fun createFileWithContent(parent: Path, name: String, content: String): Path? =
         withContext(Dispatchers.Default) {
+            if ('\u0000' in content) return@withContext null
             noteFileMutations.withLock {
                 try {
                     if (!fileSystem.exists(parent)) {
@@ -354,7 +355,7 @@ class FileRepository(
 
     override suspend fun readText(path: Path): String? = withContext(Dispatchers.Default) {
         try {
-            fileSystem.read(path) { readUtf8() }
+            fileSystem.readNoteText(path)
         } catch (_: IOException) {
             null
         }

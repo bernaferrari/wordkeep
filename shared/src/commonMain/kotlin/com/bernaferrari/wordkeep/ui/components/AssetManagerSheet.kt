@@ -93,10 +93,6 @@ fun AssetManagerSheet(
     var selectedAssets by remember { mutableStateOf<Set<Path>>(emptySet()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }
-    // Deletion intent is explicit state, never inferred from selection size: only the
-    // per-row trash action on an IN-USE asset is the destructive single-asset delete;
-    // every bulk or unused-asset deletion goes through the re-validating batch API.
-    var pendingInUseDelete by remember { mutableStateOf<Path?>(null) }
     var deleteError by remember { mutableStateOf<String?>(null) }
     val allOrphanedAssetsSelected = orphanedAssets.isNotEmpty() &&
         selectedAssets == orphanedAssets.mapTo(hashSetOf()) { it.path }
@@ -106,7 +102,7 @@ fun AssetManagerSheet(
         isLoading = true
         loadError = null
         try {
-            allAssets = assetManager.listAssets(filePath)
+            allAssets = assetManager.listAssets(filePath, content)
             orphanedAssets = assetManager.findOrphanedAssets(filePath, content)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -151,22 +147,15 @@ fun AssetManagerSheet(
                             isDeleting = true
                             deleteError = null
                             try {
-                                val inUseTarget = pendingInUseDelete
-                                val requested = inUseTarget?.let { setOf(it) } ?: selectedAssets
-                                val deleted = if (inUseTarget != null) {
-                                    // Explicitly confirmed single in-use delete.
-                                    if (assetManager.deleteAsset(filePath, inUseTarget)) setOf(inUseTarget) else emptySet()
-                                } else {
-                                    assetManager.deleteUnusedAssets(filePath, requested)
-                                }
+                                val requested = selectedAssets
+                                val deleted = assetManager.deleteUnusedAssets(filePath, requested)
                                 // Refresh lists
-                                allAssets = assetManager.listAssets(filePath)
+                                allAssets = assetManager.listAssets(filePath, content)
                                 orphanedAssets = assetManager.findOrphanedAssets(filePath, content)
                                 if (deleted != requested) {
                                     deleteError = someItemsNotDeleted
                                 }
                                 selectedAssets = emptySet()
-                                pendingInUseDelete = null
                                 showDeleteConfirm = false
                                 onAssetsDeleted()
 
@@ -177,10 +166,9 @@ fun AssetManagerSheet(
                             } catch (e: Exception) {
                                 deleteError = "$failedToLoadImages: ${e.message.orEmpty()}"
                                 selectedAssets = emptySet()
-                                pendingInUseDelete = null
                                 showDeleteConfirm = false
                                 runCatching {
-                                    allAssets = assetManager.listAssets(filePath)
+                                    allAssets = assetManager.listAssets(filePath, content)
                                     orphanedAssets = assetManager.findOrphanedAssets(filePath, content)
                                 }
                             } finally {
@@ -396,11 +384,6 @@ fun AssetManagerSheet(
                                     }
                                 }
                             },
-                            onDelete = {
-                                pendingInUseDelete = if (isOrphaned) null else asset.path
-                                selectedAssets = if (isOrphaned) setOf(asset.path) else emptySet()
-                                showDeleteConfirm = true
-                            }
                         )
                     }
                 }
@@ -437,7 +420,6 @@ private fun AssetItem(
     isSelected: Boolean,
     canSelect: Boolean,
     onSelect: () -> Unit,
-    onDelete: () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,

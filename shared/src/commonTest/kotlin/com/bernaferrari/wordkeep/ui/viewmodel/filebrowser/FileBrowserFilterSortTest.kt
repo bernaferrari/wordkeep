@@ -104,6 +104,15 @@ class FileBrowserFilterSortTest {
     }
 
     @Test
+    fun disablingFoldersFirstPreservesMixedOrder() {
+        val note = file("/notes/a.md")
+        val folder = file("/notes/b", isDirectory = true)
+        assertEquals(listOf(note, folder), filter(
+            files = listOf(folder, note), sortOrder = FileSortOrder.NAME, foldersFirst = false,
+        ))
+    }
+
+    @Test
     fun sort_foldersThenPinnedThenRequestedOrder() = runTest {
         val metadata = metadataRepo()
         metadata.upsertFromPath("/notes/pinned.md", 1)
@@ -168,11 +177,11 @@ class FileBrowserFilterSortTest {
 
         val trashed = fixture.operations.moveToTrash(source)
         assertNotNull(trashed)
-        fixture.operations.moveNoteMetadata(source, trashed)
+        assertTrue(fixture.operations.moveNoteMetadata(source, trashed))
 
         assertTrue(trashed.toString() in fixture.favorites.favorites.first())
         assertFalse(source.toString() in fixture.favorites.favorites.first())
-        assertEquals(source.toString(), fixture.metadata.observeNotes().first().single().path)
+        assertEquals(trashed.toString(), fixture.metadata.observeNotes().first().single().path)
 
         val restored = fixture.operations.restoreFromTrash(trashed)
         assertNotNull(restored)
@@ -180,6 +189,27 @@ class FileBrowserFilterSortTest {
 
         assertEquals("content", fixture.fileSystem.read(restored) { readUtf8() })
         assertTrue(restored.toString() in fixture.favorites.favorites.first())
+    }
+
+    @Test
+    fun permanentMetadataFailureIsReportedAndFavoritesStillMove() = runTest {
+        val fixture = operationsFixture()
+        val source = "/notes/note.md".toPath()
+        val destination = "/notes/.trash/note.md".toPath()
+        val metadata = object : com.bernaferrari.wordkeep.domain.repository.INoteMetadataRepository by fixture.metadata {
+            override suspend fun updatePath(oldPath: String, newPath: String, nowMillis: Long) {
+                throw okio.IOException("metadata unavailable")
+            }
+        }
+        val operations = FileBrowserOperations(
+            FileRepository.createForTesting(fixture.settings, fileSystem = fixture.fileSystem),
+            fixture.favorites, metadata,
+            DocumentRenameRecovery.createForTesting(fixture.fileSystem, fixture.settings, metadata, fixture.favorites),
+        )
+        fixture.metadata.upsertFromPath(source.toString(), 1)
+        fixture.favorites.addFavorite(source.toString())
+        assertFalse(operations.moveNoteMetadata(source, destination))
+        assertTrue(destination.toString() in fixture.favorites.favorites.first())
     }
 
     @Test
@@ -284,6 +314,7 @@ class FileBrowserFilterSortTest {
         metadataByPath: Map<String, com.bernaferrari.wordkeep.domain.model.NoteMetadata> = emptyMap(),
         sortOrder: FileSortOrder = FileSortOrder.NEWEST,
         currentLabel: String? = null,
+        foldersFirst: Boolean = true,
     ) = filterAndSortBrowserFiles(
         files = files,
         trashFiles = trashFiles,
@@ -293,7 +324,7 @@ class FileBrowserFilterSortTest {
         metadataByPath = metadataByPath,
         sortOrder = sortOrder,
         currentLabel = currentLabel,
-        foldersFirst = true,
+        foldersFirst = foldersFirst,
     )
 
     private fun metadataRepo() = InMemoryNoteMetadataRepository()

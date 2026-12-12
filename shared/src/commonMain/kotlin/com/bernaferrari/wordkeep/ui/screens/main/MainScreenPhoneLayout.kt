@@ -1,5 +1,6 @@
 package com.bernaferrari.wordkeep.ui.screens.main
 
+import com.bernaferrari.wordkeep.ui.viewmodel.filebrowser.SearchRefinement
 import com.bernaferrari.wordkeep.domain.repository.FileSortOrder
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -148,12 +149,13 @@ internal fun MainScreenPhoneLayout(
         // previous scan is cancelled with the effect, so stale results are never published.
         val needle = searchQuery.trim()
         var searchRetry by remember { mutableStateOf(0) }
+        val refinement = remember(notebookDirectory, searchRetry) { SearchRefinement() }
         var searchState by remember(notebookDirectory, needle, searchRetry) {
             mutableStateOf<NotebookSearchUiState>(NotebookSearchUiState.Loading)
         }
         LaunchedEffect(notebookDirectory, needle, searchRetry) {
             notebookSearchStates(needle) {
-                fileBrowserViewModel.searchNotebook(notebookDirectory, needle)
+                fileBrowserViewModel.searchNotebook(notebookDirectory, needle, refinement)
             }.collect { searchState = it }
         }
         SearchScreen(
@@ -194,7 +196,10 @@ internal fun MainScreenPhoneLayout(
                     showFilterChips = true
                 )
             } else {
+                val foldersFirst by fileBrowserViewModel.foldersFirst.collectAsState()
                 StandardTopBar(
+                    foldersFirst = foldersFirst,
+                    onFoldersFirstChange = fileBrowserViewModel::setFoldersFirst,
                     isGridView = isGridView,
                     currentFilterMode = currentFilterMode,
                     currentSortOrder = currentSortOrder,

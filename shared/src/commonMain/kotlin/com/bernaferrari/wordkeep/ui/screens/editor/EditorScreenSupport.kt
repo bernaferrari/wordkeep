@@ -4,8 +4,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.TextFieldValue
-import com.bernaferrari.wordkeep.domain.model.Document
-import okio.Path
 import kotlin.math.roundToInt
 
 internal data class DocumentInfoStats(
@@ -44,89 +42,6 @@ internal val intPlaceholderRegex = Regex("%(?:\\d+\\$)?d")
 
 internal fun formatIntStringResource(template: String, value: Int): String {
     return intPlaceholderRegex.replace(template, value.toString())
-}
-
-internal data class TitleRenameResult(
-    val document: Document?,
-    val updatedTitleInput: String,
-    val updatedPath: Path? = null
-)
-
-internal suspend fun commitTitleRenameIfNeeded(
-    titleInput: String,
-    document: Document?,
-    renameDocument: suspend (Document, String) -> Path?
-): TitleRenameResult {
-    if (document == null) {
-        return TitleRenameResult(document = null, updatedTitleInput = titleInput)
-    }
-
-    val trimmedTitle = titleInput.trim()
-    if (trimmedTitle.isBlank()) {
-        return TitleRenameResult(
-            document = document.copy(title = ""),
-            updatedTitleInput = ""
-        )
-    }
-
-    val targetName = buildTargetName(trimmedTitle, document.name)
-    if (targetName == document.name) {
-        return TitleRenameResult(
-            document = document.copy(title = trimmedTitle),
-            updatedTitleInput = trimmedTitle
-        )
-    }
-
-    val renamedPath = renameDocument(document, targetName)
-    if (renamedPath == null) {
-        return TitleRenameResult(document = document, updatedTitleInput = trimmedTitle)
-    }
-    val updatedName = renamedPath.name
-    val updatedDotIndex = updatedName.lastIndexOf('.')
-    val updatedTitle = if (updatedDotIndex > 0 && updatedDotIndex < updatedName.length - 1) {
-        updatedName.substring(0, updatedDotIndex)
-    } else {
-        updatedName
-    }
-
-    return TitleRenameResult(
-        document = document.copy(path = renamedPath, title = updatedTitle),
-        updatedTitleInput = updatedTitle,
-        updatedPath = renamedPath
-    )
-}
-
-internal fun buildTargetName(title: String, currentFileName: String): String {
-    val fallbackBase = safeBaseName(currentFileName).ifBlank { "Untitled" }
-    val sanitizedTitle = title
-        .replace('/', ' ')
-        .replace('\\', ' ')
-        .replace(Regex("[\\u0000-\\u001F]"), " ")
-        .trim()
-        .let { if (it.isBlank() || it == "." || it == "..") fallbackBase else it }
-
-    val currentExt = safeExtension(currentFileName)
-    if (currentExt.isBlank()) return sanitizedTitle
-    if (sanitizedTitle.endsWith(".$currentExt", ignoreCase = true)) return sanitizedTitle
-    return "$sanitizedTitle.$currentExt"
-}
-
-private fun safeBaseName(fileName: String): String {
-    val dotIndex = fileName.lastIndexOf('.')
-    return if (dotIndex > 0 && dotIndex < fileName.length - 1) {
-        fileName.substring(0, dotIndex)
-    } else {
-        fileName
-    }
-}
-
-private fun safeExtension(fileName: String): String {
-    val dotIndex = fileName.lastIndexOf('.')
-    return if (dotIndex > 0 && dotIndex < fileName.length - 1) {
-        fileName.substring(dotIndex + 1)
-    } else {
-        ""
-    }
 }
 
 internal data class LineNumberMeta(

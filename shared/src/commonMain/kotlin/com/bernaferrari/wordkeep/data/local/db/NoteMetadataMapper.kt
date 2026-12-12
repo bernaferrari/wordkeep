@@ -1,5 +1,6 @@
 package com.bernaferrari.wordkeep.data.local.db
 
+import com.bernaferrari.wordkeep.domain.model.titleFromPath
 import kotlin.math.min
 
 object NoteMetadataMapper {
@@ -102,16 +103,5 @@ object NoteMetadataMapper {
         val regex = Regex("!\\[.*?]\\((.*?)\\)")
         val match = regex.find(content)
         return match?.groupValues?.get(1)
-    }
-}
-
-/** Dotfile-safe title extraction shared by metadata, widgets, and editor UI. */
-fun titleFromPath(path: String): String {
-    val fileName = path.substringAfterLast('/').substringAfterLast('\\')
-    val dotIndex = fileName.lastIndexOf('.')
-    return if (dotIndex > 0 && dotIndex < fileName.length - 1) {
-        fileName.substring(0, dotIndex)
-    } else {
-        fileName
     }
 }

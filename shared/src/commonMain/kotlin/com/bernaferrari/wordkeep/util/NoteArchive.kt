@@ -15,16 +15,9 @@ internal fun uniqueExportDirName(): String {
     return "export-${nowMillis()}-$random"
 }
 
-/**
- * Build the zip bytes for a markdown note plus its assets folder.
- *
- * Strict on purpose: the required note read throws when missing, traversal I/O errors
- * propagate rather than producing an incomplete archive, and symlinks or non-regular
- * files are skipped so no data outside the assets tree leaks into the export.
- */
+/** Include only the managed images referenced by this exact note snapshot. */
 internal fun noteArchiveBytes(
     markdownPath: Path,
-    assetsFolder: Path,
     fs: FileSystem = platformFileSystem,
 ): ByteArray {
     val writer = ZipWriter(outputPath = null, fileSystem = fs)
@@ -37,31 +30,23 @@ internal fun noteArchiveBytes(
     val noteBytes = fs.read(markdownPath) { readByteArray() }
     writer.addData(markdownPath.name, noteBytes)
 
-    val rootMetadata = fs.metadataOrNull(assetsFolder)
-    if (rootMetadata != null && rootMetadata.symlinkTarget == null) {
-        require(rootMetadata.isDirectory) { "Assets path is not a directory: $assetsFolder" }
-        val base = assetsFolder.toString().replace('\\', '/').trimEnd('/')
-        fs.listRecursively(assetsFolder).forEach { path ->
-            // Listed entries use strict metadata: a vanished or unreadable entry is an
-            // error, never a silently skipped file in a shipped archive.
-            val metadata = fs.metadata(path)
-            if (metadata.symlinkTarget != null || !metadata.isRegularFile) return@forEach
-            val pathString = path.toString().replace('\\', '/')
-            val relative = if (pathString.startsWith("$base/")) pathString.removePrefix("$base/") else path.name
-            val entryBytes = fs.read(path) { readByteArray() }
-            writer.addData("${assetsFolder.name}/$relative", entryBytes)
-        }
-    }
     val parent = markdownPath.parent ?: ".".toPath()
     for (relative in referencedAssetPaths(noteBytes.decodeToString())) {
-        if (relative.segments.first() == assetsFolder.name) continue
-        val image = parent / relative
-        val directory = fs.metadata(image.parent!!)
-        if (!directory.isDirectory || directory.symlinkTarget != null) continue
-        val metadata = fs.metadata(image)
-        if (metadata.isRegularFile && metadata.symlinkTarget == null) {
-            writer.addData(relative.toString(), fs.read(image) { readByteArray() })
-        }
+        val image = resolveManagedImage(fs, parent, relative) ?: continue
+        writer.addData(relative.toString(), fs.read(image) { readByteArray() })
     }
     return writer.toByteArray()
+}
+
+/** Check each directory before descending, including nested asset folders. */
+internal fun resolveManagedImage(fs: FileSystem, parent: Path, relative: Path): Path? {
+    var current = parent
+    for (segment in relative.segments.dropLast(1)) {
+        current = current / segment
+        val directory = fs.metadata(current)
+        if (!directory.isDirectory || directory.symlinkTarget != null) return null
+    }
+    val image = current / relative.name
+    val metadata = fs.metadata(image)
+    return image.takeIf { metadata.isRegularFile && metadata.symlinkTarget == null }
 }

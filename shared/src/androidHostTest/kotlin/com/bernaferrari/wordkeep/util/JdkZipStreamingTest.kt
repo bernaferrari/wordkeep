@@ -33,7 +33,7 @@ class JdkZipStreamingTest {
             File(old, "other.png").writeBytes(byteArrayOf(24))
             val note = File(root, "holiday.md").apply { writeText("![photo](./trip_assets/image.png)") }
             val output = java.io.ByteArrayOutputStream()
-            JdkZipStreaming.writeNoteArchive(note, File(root, "holiday_assets"), output)
+            JdkZipStreaming.writeNoteArchive(note, output)
             val entries = unzip(output.toByteArray())
             assertEquals(setOf("holiday.md", "trip_assets/image.png"), entries.keys)
             assertContentEquals(byteArrayOf(42), entries["trip_assets/image.png"])
@@ -52,17 +52,23 @@ class JdkZipStreamingTest {
             // Private data outside the assets tree, symlinked from inside it.
             val privateDir = File(root, "private-data").apply { mkdirs() }
             File(privateDir, "secret.txt").writeText("must never export")
-            File(notes, "doc.md").writeText("# hello")
+            val markdown = "![](doc_assets/img.png) ![](doc_assets/nested/deep.png) " +
+                "![](doc_assets/linked.png) ![](doc_assets/escape/secret.png)"
+            File(notes, "doc.md").writeText(markdown)
+            File(assets, "private.txt").writeText("private")
+            File(assets, "unused.png").writeText("unused")
+            File(privateDir, "secret.png").writeText("private")
             File(nested, "deep.png").writeBytes(byteArrayOf(4, 5, 6))
             File(assets, "img.png").writeBytes(byteArrayOf(1, 2, 3))
             Files.createSymbolicLink(File(assets, "escape").toPath(), privateDir.toPath())
             Files.createSymbolicLink(File(assets, "linked.png").toPath(), File(nested, "deep.png").toPath())
 
             val out = java.io.ByteArrayOutputStream()
-            JdkZipStreaming.writeNoteArchive(File(notes, "doc.md"), assets, out)
+            JdkZipStreaming.writeNoteArchive(File(notes, "doc.md"), out)
             val entries = unzip(out.toByteArray())
 
-            assertEquals("# hello", entries["doc.md"]?.decodeToString())
+            assertEquals(setOf("doc.md", "doc_assets/img.png", "doc_assets/nested/deep.png"), entries.keys)
+            assertEquals(markdown, entries["doc.md"]?.decodeToString())
             assertContentEquals(byteArrayOf(1, 2, 3), entries["doc_assets/img.png"])
             assertContentEquals(byteArrayOf(4, 5, 6), entries["doc_assets/nested/deep.png"])
             assertFalse(entries.keys.any { "escape" in it || "secret" in it || "linked" in it },
@@ -81,7 +87,6 @@ class JdkZipStreamingTest {
             val result = runCatching {
                 JdkZipStreaming.writeNoteArchive(
                     File(root, "missing.md"),
-                    File(root, "missing_assets"),
                     java.io.ByteArrayOutputStream(),
                 )
             }

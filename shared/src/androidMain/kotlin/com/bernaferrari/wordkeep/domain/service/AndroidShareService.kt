@@ -78,10 +78,9 @@ class AndroidShareService(@Provided private val context: Context) : ShareService
         startShare(uriForFile(file), mimeType, title)
     }
 
-    override fun shareMarkdownWithAssets(markdownPath: Path, assetsFolderPath: Path, title: String?) {
+    override fun shareMarkdownWithAssets(markdownPath: Path, title: String?) {
         val markdownFile = File(markdownPath.toString())
         require(markdownFile.exists() && markdownFile.isFile) { "Cannot share missing or non-file path: $markdownPath" }
-        val assetsFolder = File(assetsFolderPath.toString())
 
         val zipFile = File(newExportDir(), zipArchiveNameFor(markdownFile.name))
 
@@ -89,7 +88,6 @@ class AndroidShareService(@Provided private val context: Context) : ShareService
         // failures propagate, entry names are lexical (no outside entries, no `../`).
         com.bernaferrari.wordkeep.util.JdkZipStreaming.writeNoteArchive(
             markdownFile,
-            assetsFolder,
             zipFile.outputStream(),
         )
 

@@ -48,9 +48,9 @@ internal fun FileActionDialog(action: FileAction, viewModel: FileBrowserViewMode
         if (file.isDirectory) return@LaunchedEffect
         try {
             when (action.kind) {
-                FileActionKind.Menu -> hasAssets = withContext(Dispatchers.Default) { assets.hasAssetsFolder(path) }
-                FileActionKind.Share -> hasAssets = withContext(Dispatchers.Default) {
-                    assets.hasAssetsFolder(path) || referencedAssetPaths(files.readText(path).orEmpty()).isNotEmpty()
+                FileActionKind.Menu, FileActionKind.Share -> hasAssets = withContext(Dispatchers.Default) {
+                    (action.kind == FileActionKind.Menu && assets.hasAssetsFolder(path)) ||
+                        referencedAssetPaths(files.readText(path).orEmpty()).isNotEmpty()
                 }
                 FileActionKind.Assets -> {
                     content = files.readText(path)
@@ -107,7 +107,7 @@ internal fun FileActionDialog(action: FileAction, viewModel: FileBrowserViewMode
                 dismiss()
             },
         )
-        FileActionKind.Share -> ShareDialog(path, hasAssets, assets, dismiss)
+        FileActionKind.Share -> ShareDialog(path, hasAssets, dismiss)
         FileActionKind.Properties -> FilePropertiesDialog(file = file, onDismiss = dismiss)
         FileActionKind.Assets -> content?.let {
             AssetManagerSheet(filePath = path, content = it, assetManager = assets, onDismiss = dismiss)

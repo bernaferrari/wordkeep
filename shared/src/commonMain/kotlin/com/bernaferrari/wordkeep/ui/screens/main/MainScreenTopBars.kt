@@ -1,6 +1,7 @@
 package com.bernaferrari.wordkeep.ui.screens.main
 
 import com.bernaferrari.wordkeep.domain.repository.FileSortOrder
+import markor.shared.generated.resources.folders_first
 import com.bernaferrari.wordkeep.ui.components.MarkorIcons
 import com.bernaferrari.wordkeep.ui.icons.MaterialSymbols
 
@@ -289,7 +290,7 @@ internal fun FilterTabRow(
                         colors = ToggleButtonDefaults.colors(
                             checkedContainerColor = MaterialTheme.colorScheme.primary,
                             checkedContentColor = MaterialTheme.colorScheme.onPrimary,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            containerColor = Color.Transparent,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp),
@@ -317,6 +318,8 @@ internal fun FilterTabRow(
 
 @Composable
 internal fun StandardTopBar(
+    foldersFirst: Boolean,
+    onFoldersFirstChange: (Boolean) -> Unit,
     isGridView: Boolean,
     currentFilterMode: FileFilterMode,
     currentSortOrder: FileSortOrder,
@@ -377,44 +380,27 @@ internal fun StandardTopBar(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.recent_first)) },
-                            leadingIcon = {
-                                if (currentSortOrder == FileSortOrder.NEWEST) Icon(
-                                    MaterialSymbols.Filled.Check,
-                                    contentDescription = null
-                                )
-                            },
+                            text = { Text(stringResource(Res.string.folders_first)) },
+                            leadingIcon = { if (foldersFirst) Icon(MaterialSymbols.Filled.Check, null) },
                             onClick = {
-                                onSortOrderChange(FileSortOrder.NEWEST)
+                                onFoldersFirstChange(!foldersFirst)
                                 showSortMenu = false
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.oldest_first)) },
-                            leadingIcon = {
-                                if (currentSortOrder == FileSortOrder.OLDEST) Icon(
-                                    MaterialSymbols.Filled.Check,
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = {
-                                onSortOrderChange(FileSortOrder.OLDEST)
-                                showSortMenu = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.name)) },
-                            leadingIcon = {
-                                if (currentSortOrder == FileSortOrder.NAME) Icon(
-                                    MaterialSymbols.Filled.Check,
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = {
-                                onSortOrderChange(FileSortOrder.NAME)
-                                showSortMenu = false
-                            }
-                        )
+                        for ((order, label) in listOf(
+                            FileSortOrder.NEWEST to Res.string.recent_first,
+                            FileSortOrder.OLDEST to Res.string.oldest_first,
+                            FileSortOrder.NAME to Res.string.name,
+                        )) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(label)) },
+                                leadingIcon = { if (currentSortOrder == order) Icon(MaterialSymbols.Filled.Check, null) },
+                                onClick = {
+                                    onSortOrderChange(order)
+                                    showSortMenu = false
+                                }
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = onOpenSettings) {

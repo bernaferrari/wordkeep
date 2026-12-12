@@ -48,6 +48,29 @@ class EditorViewModelTest {
     }
 
     @Test
+    fun unchangedTitleNeverRenamesAnExistingFile() = runTest(dispatcher) {
+        val fixture = editorFixture()
+        for (name in listOf("draft.md.md", " report.md", ".notes")) {
+            val path = "/notes/$name".toPath()
+            fixture.documents.files[path] = "original"
+            fixture.viewModel.load(path.toString())
+            advanceUntilIdle()
+            assertTrue(fixture.viewModel.save(commitTitle = true))
+            assertEquals(path, fixture.viewModel.document?.path)
+        }
+    }
+
+    @Test
+    fun stoppingCommitsTitleOnlyChanges() = runTest(dispatcher) {
+        val fixture = loadedFixture(testScheduler)
+        fixture.viewModel.titleInput = "new title"
+        fixture.viewModel.flushOnStop()
+        advanceUntilIdle()
+        assertEquals("old", fixture.documents.files["/notes/new title.md".toPath()])
+        assertFalse(fixture.viewModel.isTitleDirty)
+    }
+
+    @Test
     fun load_populatesStateMetadataAndRecordsRecentAccess() = runTest(dispatcher) {
         val fixture = editorFixture()
         fixture.documents.files[fixture.path] = "content"

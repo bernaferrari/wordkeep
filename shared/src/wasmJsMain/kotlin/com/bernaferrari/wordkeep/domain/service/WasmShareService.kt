@@ -59,10 +59,10 @@ class WasmShareService : ShareService {
         shareFile(fileName, text.encodeToByteArray(), title, "text/plain;charset=utf-8")
     }
 
-    override fun shareMarkdownWithAssets(markdownPath: Path, assetsFolderPath: Path, title: String?) {
+    override fun shareMarkdownWithAssets(markdownPath: Path, title: String?) {
         // Strict: failures propagate to the share dialog rather than silently degrading
         // the export to the bare markdown file.
-        val zipBytes = com.bernaferrari.wordkeep.util.noteArchiveBytes(markdownPath, assetsFolderPath, platformFileSystem)
+        val zipBytes = com.bernaferrari.wordkeep.util.noteArchiveBytes(markdownPath, platformFileSystem)
         shareFile(zipArchiveNameFor(markdownPath.name), zipBytes, title, "application/zip")
     }
 

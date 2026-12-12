@@ -1,5 +1,6 @@
 package com.bernaferrari.wordkeep.data.local.db
 
+import com.bernaferrari.wordkeep.domain.model.titleFromPath
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy

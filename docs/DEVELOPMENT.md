@@ -17,7 +17,7 @@ cd markor
 | Tool | Version | Notes |
 | --- | --- | --- |
 | JDK | 17 or newer | Bytecode targets 17; CI uses Temurin 21 |
-| Gradle | 9.8.1 | Through `./gradlew` |
+| Gradle | 9.9.1 | Through `./gradlew` |
 | Android SDK | Platform 37 | `minSdk` 26 |
 | Xcode | Any with iOS 15 SDK or newer | iOS only; deployment target 15.0 |
 | Node.js | Optional | Gradle downloads its own for the web build; needed only for Screenshot Studio |

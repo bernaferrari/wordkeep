@@ -120,7 +120,7 @@ internal fun referencedAssetPaths(content: String): Set<Path> =
     extractImageReferences(content).mapNotNullTo(mutableSetOf()) { target ->
         val decoded = percentDecode(target.substringBefore('?').substringBefore('#')).removePrefix("./")
         val parts = decoded.split('/')
-        if (parts.size != 2 || !parts.first().endsWith("_assets") ||
+        if (parts.size < 2 || parts.any { it.isBlank() || it == "." || it == ".." } || !parts.first().endsWith("_assets") ||
             parts.last().substringAfterLast('.', "").lowercase() !in managedImageExtensions ||
             decoded.any { it == '\\' || it.code < 32 }
         ) return@mapNotNullTo null

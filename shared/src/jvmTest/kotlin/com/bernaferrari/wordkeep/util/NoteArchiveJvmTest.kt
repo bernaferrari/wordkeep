@@ -35,9 +35,11 @@ class NoteArchiveJvmTest {
         fs.write(note) { writeUtf8("![old](./trip (2)_assets/a.png) ![new](./holiday_assets/b.png)") }
         fs.write(former / "a.png") { writeByte(1) }
         fs.write(former / "unrelated.png") { writeByte(3) }
+        fs.write(current / "private.txt") { writeByte(4) }
+        fs.write(current / "unused.png") { writeByte(5) }
         fs.write(current / "b.png") { writeByte(2) }
 
-        val entries = unzip(noteArchiveBytes(note, current, fs))
+        val entries = unzip(noteArchiveBytes(note, fs))
         assertEquals(setOf("holiday.md", "trip (2)_assets/a.png", "holiday_assets/b.png"), entries.keys)
         assertContentEquals(byteArrayOf(1), entries["trip (2)_assets/a.png"])
     }
@@ -46,13 +48,13 @@ class NoteArchiveJvmTest {
     fun noteArchiveBytes_containsExactNoteAndNestedAssetBytes() {
         val fs = FakeFileSystem()
         fs.createDirectories("/notes/doc_assets/nested".toPath())
-        fs.write("/notes/doc.md".toPath()) { writeUtf8("# hello") }
+        fs.write("/notes/doc.md".toPath()) { writeUtf8("![](doc_assets/img.png) ![](doc_assets/nested/deep.png)") }
         fs.write("/notes/doc_assets/img.png".toPath()) { write(byteArrayOf(1, 2, 3)) }
         fs.write("/notes/doc_assets/nested/deep.png".toPath()) { write(byteArrayOf(4, 5, 6)) }
 
-        val entries = unzip(noteArchiveBytes("/notes/doc.md".toPath(), "/notes/doc_assets".toPath(), fs))
+        val entries = unzip(noteArchiveBytes("/notes/doc.md".toPath(), fs))
 
-        assertEquals("# hello", entries["doc.md"]?.decodeToString())
+        assertEquals("![](doc_assets/img.png) ![](doc_assets/nested/deep.png)", entries["doc.md"]?.decodeToString())
         assertContentEquals(byteArrayOf(1, 2, 3), entries["doc_assets/img.png"])
         assertContentEquals(byteArrayOf(4, 5, 6), entries["doc_assets/nested/deep.png"],
             "nested assets must keep their relative paths")
@@ -63,7 +65,7 @@ class NoteArchiveJvmTest {
         val fs = FakeFileSystem()
         fs.createDirectories("/notes/doc_assets".toPath())
 
-        val result = runCatching { noteArchiveBytes("/notes/missing.md".toPath(), "/notes/doc_assets".toPath(), fs) }
+        val result = runCatching { noteArchiveBytes("/notes/missing.md".toPath(), fs) }
 
         assertTrue(result.isFailure, "a missing required note must fail the export")
     }
@@ -83,9 +85,9 @@ class NoteArchiveJvmTest {
         fs.createDirectories("/notes".toPath())
         fs.write("/notes/doc.md".toPath()) { writeUtf8("version one") }
 
-        val first = noteArchiveBytes("/notes/doc.md".toPath(), "/notes/doc_assets".toPath(), fs)
+        val first = noteArchiveBytes("/notes/doc.md".toPath(), fs)
         fs.write("/notes/doc.md".toPath()) { writeUtf8("version two") }
-        val second = noteArchiveBytes("/notes/doc.md".toPath(), "/notes/doc_assets".toPath(), fs)
+        val second = noteArchiveBytes("/notes/doc.md".toPath(), fs)
 
         assertEquals("version one", unzip(first)["doc.md"]?.decodeToString())
         assertEquals("version two", unzip(second)["doc.md"]?.decodeToString())

@@ -277,7 +277,7 @@ internal fun SearchScreen(
                                     val onHighlight = MaterialTheme.colorScheme.onTertiaryContainer
                                     val title = remember(file.path, query, highlight, onHighlight) {
                                         highlightMatches(
-                                            com.bernaferrari.wordkeep.data.local.db.titleFromPath(file.path.toString()),
+                                            com.bernaferrari.wordkeep.domain.model.titleFromPath(file.path.toString()),
                                             query,
                                             highlight,
                                             onHighlight,

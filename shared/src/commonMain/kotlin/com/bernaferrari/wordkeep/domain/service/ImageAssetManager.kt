@@ -1,8 +1,11 @@
 package com.bernaferrari.wordkeep.domain.service
 
 import com.bernaferrari.wordkeep.domain.model.AssetInfo
+import com.bernaferrari.wordkeep.data.repository.readNoteText
+import com.bernaferrari.wordkeep.data.repository.noteFileMutations
 import com.bernaferrari.wordkeep.data.repository.resolveUniquePath
 import com.bernaferrari.wordkeep.domain.repository.IAssetRepository
+import com.bernaferrari.wordkeep.util.resolveManagedImage
 import com.bernaferrari.wordkeep.util.nowMillis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -69,7 +72,7 @@ class ImageAssetManager : IAssetRepository {
 
     suspend fun ensureAssetsFolder(filePath: Path): Path? = withContext(Dispatchers.Default) {
         try {
-            com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
+            noteFileMutations.withLock {
                 ensureAssetsFolderLocked(filePath)
             }
         } catch (e: IOException) {
@@ -90,7 +93,7 @@ class ImageAssetManager : IAssetRepository {
         fileName: String,
     ): String? = withContext(Dispatchers.Default) {
         try {
-            com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
+            noteFileMutations.withLock {
                 // Folder creation, unique-name resolution and the write must be one
                 // mutation: a concurrent editor must not slip between resolution and write.
                 val assetsPath = ensureAssetsFolderLocked(markdownPath)
@@ -114,7 +117,7 @@ class ImageAssetManager : IAssetRepository {
         sourceImagePath: Path
     ): String? = withContext(Dispatchers.Default) {
         try {
-            com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
+            noteFileMutations.withLock {
                 val assetsPath = ensureAssetsFolderLocked(filePath)
                 val fileName = imageFileName(sourceImagePath.name)
                 val destPath = fileSystem.resolveUniquePath(assetsPath, fileName)
@@ -126,33 +129,30 @@ class ImageAssetManager : IAssetRepository {
         }
     }
 
-    /**
-     * Get all image files in the assets folder.
-     */
-    override suspend fun listAssets(filePath: Path): List<AssetInfo> = withContext(Dispatchers.Default) {
-        try {
-            val assetsPath = getAssetsFolderPath(filePath)
-            if (!fileSystem.exists(assetsPath)) return@withContext emptyList()
-
-            fileSystem.list(assetsPath)
-                .filter { path ->
-                    val ext = path.name.substringAfterLast(".", "").lowercase()
-                    ext in managedImageExtensions
+    override suspend fun listAssets(filePath: Path, content: String): List<AssetInfo> =
+        withContext(Dispatchers.Default) {
+            val directory = getAssetsFolderPath(filePath)
+            val paths = mutableSetOf<Path>()
+            if (fileSystem.metadataOrNull(directory)?.let { it.isDirectory && it.symlinkTarget == null } == true) {
+                paths += fileSystem.list(directory).filter {
+                    it.name.substringAfterLast('.', "").lowercase() in managedImageExtensions
                 }
-                .mapNotNull { path ->
-                    val metadata = fileSystem.metadataOrNull(path)?.takeIf { it.isRegularFile } ?: return@mapNotNull null
-                    AssetInfo(
-                        path = path,
-                        name = path.name,
-                        size = metadata.size ?: 0L,
-                        lastModified = metadata.lastModifiedAtMillis ?: 0L
-                    )
+            }
+            // Renaming a note preserves its Markdown. Show only linked images from former folders.
+            val parent = filePath.parent ?: ".".toPath()
+            for (relative in referencedAssetPaths(content)) {
+                try {
+                    resolveManagedImage(fileSystem, parent, relative)?.let { paths.add(it) }
+                } catch (_: okio.FileNotFoundException) {
+                    // A broken link must not hide the other images.
                 }
-                .sortedByDescending { it.lastModified }
-        } catch (e: IOException) {
-            emptyList()
+            }
+            paths.mapNotNull { path ->
+                val metadata = fileSystem.metadataOrNull(path) ?: return@mapNotNull null
+                if (!metadata.isRegularFile || metadata.symlinkTarget != null) return@mapNotNull null
+                AssetInfo(path, path.name, metadata.size ?: 0L, metadata.lastModifiedAtMillis ?: 0L)
+            }.sortedByDescending { it.lastModified }
         }
-    }
 
     /**
      * Conservative exact filename token fallback: the asset filename must appear in the
@@ -184,7 +184,7 @@ class ImageAssetManager : IAssetRepository {
             if (metadata.isDirectory) continue
             if (getAssetsFolderPath(sibling) == directory) return true
             if (!metadata.isRegularFile || metadata.symlinkTarget != null) return true
-            val otherText = fileSystem.read(sibling) { readUtf8() }
+            val otherText = fileSystem.readNoteText(sibling)
             if (directory.name in percentDecode(unescapeMarkdown(otherText))) return true
         }
         return false
@@ -231,19 +231,13 @@ class ImageAssetManager : IAssetRepository {
         false
     }
 
-    override suspend fun deleteAsset(filePath: Path, assetPath: Path): Boolean = withContext(Dispatchers.Default) {
-        com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
-            assetPath.parent == getAssetsFolderPath(filePath) && !hasOtherOwner(filePath) && deleteAssetLocked(assetPath)
-        }
-    }
-
     override suspend fun deleteUnusedAssets(filePath: Path, selected: Set<Path>): Set<Path> =
         withContext(Dispatchers.Default) {
-            com.bernaferrari.wordkeep.data.repository.noteFileMutations.withLock {
+            noteFileMutations.withLock {
                 // Re-read the note NOW: references added after the caller's snapshot must
                 // protect their assets. A missing or unreadable note aborts everything —
                 // never fall back to stale text.
-                val fresh = fileSystem.read(filePath) { readUtf8() }
+                val fresh = fileSystem.readNoteText(filePath)
 
                 val assetsDir = getAssetsFolderPath(filePath)
                 val eligible = findOrphanedAssets(filePath, fresh)

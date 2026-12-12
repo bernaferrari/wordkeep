@@ -18,5 +18,5 @@ class JvmShareService : ShareService {
 
     override fun shareText(text: String, title: String?) = unavailable()
 
-    override fun shareMarkdownWithAssets(markdownPath: Path, assetsFolderPath: Path, title: String?) = unavailable()
+    override fun shareMarkdownWithAssets(markdownPath: Path, title: String?) = unavailable()
 }

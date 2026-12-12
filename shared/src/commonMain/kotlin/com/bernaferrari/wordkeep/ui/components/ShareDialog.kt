@@ -31,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.bernaferrari.wordkeep.domain.repository.IAssetRepository
 import com.bernaferrari.wordkeep.domain.service.ShareService
 import kotlinx.coroutines.launch
 import markor.shared.generated.resources.Res
@@ -50,7 +49,6 @@ import org.koin.compose.koinInject
 fun ShareDialog(
     filePath: Path,
     hasAssets: Boolean,
-    assetManager: IAssetRepository,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -140,10 +138,8 @@ fun ShareDialog(
                             isSharing = true
                             scope.launch {
                                 try {
-                                    val assetsPath = assetManager.getAssetsFolderPath(filePath)
                                     shareService.shareMarkdownWithAssets(
                                         filePath,
-                                        assetsPath,
                                         "Share Note with Images"
                                     )
                                     onDismiss()

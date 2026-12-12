@@ -64,7 +64,7 @@ kotlin {
     }
 
     sourceSets {
-        val nativeStorageMain by creating {
+        val nativeStorageMain = create("nativeStorageMain") {
             dependsOn(commonMain.get())
         }
 

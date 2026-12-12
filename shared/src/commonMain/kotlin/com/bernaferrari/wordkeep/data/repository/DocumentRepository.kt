@@ -59,8 +59,10 @@ class DocumentRepository(
     }
 
     private fun readDiskVersion(document: Document): Document? = try {
-        val modified = fileSystem.metadata(document.path).lastModifiedAtMillis ?: 0L
-        val text = fileSystem.read(document.path) { readUtf8() }
+        val metadata = fileSystem.metadata(document.path)
+        if (!metadata.isRegularFile || metadata.symlinkTarget != null) throw IOException("Not a regular note")
+        val modified = metadata.lastModifiedAtMillis ?: 0L
+        val text = fileSystem.readNoteText(document.path)
         document.copy(content = text, lastModified = modified)
     } catch (_: FileNotFoundException) {
         null
@@ -85,11 +87,9 @@ class DocumentRepository(
         try {
             if (!fileSystem.exists(path)) return@withContext null
             val metadata = fileSystem.metadata(path)
-            if (metadata.isDirectory) return@withContext null
+            if (!metadata.isRegularFile || metadata.symlinkTarget != null) return@withContext null
 
-            val content = fileSystem.read(path) {
-                readUtf8()
-            }
+            val content = fileSystem.readNoteText(path)
 
             val lastModified = metadata.lastModifiedAtMillis ?: 0L
 
@@ -114,6 +114,7 @@ class DocumentRepository(
     ): DocumentSaveResult = withContext(Dispatchers.Default) {
         noteFileMutations.withLock {
             try {
+                if ('\u0000' in content) throw IOException("Binary content")
                 var diskDocument = readDiskVersion(document)
                 val overwrite = conflictPolicy == ConflictPolicy.OVERWRITE
                 if (diskDocument == null && overwrite) {
@@ -205,6 +206,7 @@ class DocumentRepository(
         withContext(Dispatchers.Default) {
             noteFileMutations.withLock {
                 try {
+                    if ('\u0000' in content) return@withLock null
                     val parent = path.parent ?: ".".toPath()
                     fileSystem.createDirectories(parent)
                     val actualPath = fileSystem.resolveUniquePath(parent, path.name)
@@ -253,7 +255,7 @@ class DocumentRepository(
         withContext(Dispatchers.Default) {
             noteFileMutations.withLock {
                 try {
-                    val current = fileSystem.read(path) { readUtf8() }
+                    val current = fileSystem.readNoteText(path)
                     if (current != expectedContent) return@withLock false
                     fileSystem.delete(path, mustExist = true)
                     try {
@@ -279,9 +281,7 @@ class DocumentRepository(
 
     override suspend fun readContent(path: Path): String? = withContext(Dispatchers.Default) {
         try {
-            fileSystem.read(path) {
-                readUtf8()
-            }
+            fileSystem.readNoteText(path)
         } catch (e: IOException) {
             null
         }
@@ -305,4 +305,18 @@ class DocumentRepository(
             defaultNotebookPath = defaultNotebookPath,
         ).apply { this.fileSystem = fileSystem }
     }
+}
+
+/** A lossy decode would permanently replace bytes on the next autosave. */
+internal fun FileSystem.readNoteText(path: Path): String = read(path) {
+    // Reject common binary formats before buffering a potentially large attachment.
+    request(8192)
+    if (buffer.indexOf(0.toByte()) >= 0) throw IOException("Binary content")
+    val text = try {
+        readByteArray().decodeToString(throwOnInvalidSequence = true)
+    } catch (error: CharacterCodingException) {
+        throw IOException("Invalid UTF-8", error)
+    }
+    if ('\u0000' in text) throw IOException("Binary content")
+    text
 }

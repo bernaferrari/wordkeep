@@ -137,7 +137,7 @@ class MarkorNotesWidget : GlanceAppWidget() {
                         Text(context.getString(R.string.widget_no_recent_notes), style = TextStyle(color = ColorProvider(Color.White)))
                     }
                     recent.forEach { path ->
-                        RecentNoteItem(com.bernaferrari.wordkeep.data.local.db.titleFromPath(path), widgetRecentNoteIntent(context, path))
+                        RecentNoteItem(com.bernaferrari.wordkeep.domain.model.titleFromPath(path), widgetRecentNoteIntent(context, path))
                         Spacer(modifier = GlanceModifier.height(4.dp))
                     }
 

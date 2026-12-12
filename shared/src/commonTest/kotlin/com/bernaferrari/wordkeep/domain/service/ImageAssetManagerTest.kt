@@ -12,6 +12,35 @@ import kotlin.test.assertTrue
 
 class ImageAssetManagerTest {
     @Test
+    fun onlyManagedImageReferencesAreEligibleForSharing() {
+        val markdown = """
+            ![](./trip_assets/sub/photo%201.jpg)
+            ![](trip_assets/../other_assets/leak.jpg)
+            ![](trip_assets/%2E%2E/other_assets/leak.jpg)
+            ![](trip_assets/private.txt)
+            ![](/private_assets/image.png)
+            ![](https://example.org/trip_assets/remote.png)
+        """.trimIndent()
+        assertEquals(setOf("trip_assets/sub/photo 1.jpg".toPath()), referencedAssetPaths(markdown))
+    }
+
+    @Test
+    fun renamedNoteListsOnlyItsLinkedImagesFromFormerFolders() = runTest {
+        val fs = FakeFileSystem()
+        val manager = ImageAssetManager.createForTesting(fs)
+        val old = "/notes/trip.md".toPath()
+        val current = "/notes/holiday.md".toPath()
+        val ref = manager.addImage(old, byteArrayOf(42), "photo.png")!!
+        manager.addImage(old, byteArrayOf(24), "private.png")
+        val content = "![Photo]($ref)"
+        fs.write(current) { writeUtf8(content) }
+        val photo = (old.parent!! / ref).normalized()
+        assertEquals(listOf(photo), manager.listAssets(current, content).map { it.path })
+        assertTrue(manager.deleteUnusedAssets(current, setOf(photo)).isEmpty())
+        assertTrue(fs.exists(photo))
+    }
+
+    @Test
     fun cleanupPreservesImagesSharedByTwoNotes() = runTest {
         val fs = FakeFileSystem()
         val manager = ImageAssetManager.createForTesting(fs)

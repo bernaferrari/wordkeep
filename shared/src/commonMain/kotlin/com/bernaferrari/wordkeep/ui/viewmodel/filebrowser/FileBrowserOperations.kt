@@ -15,35 +15,45 @@ internal class FileBrowserOperations(
     private val noteMetadataRepository: INoteMetadataRepository,
     private val renameRecovery: DocumentRenameRecovery,
 ) {
-    suspend fun moveNoteMetadata(from: Path, to: Path) {
-        val source = from.toString()
-        val notes = bestEffort { noteMetadataRepository.observeNotes().first().map { it.path } } ?: emptyList()
-        for (path in notes) {
-            if (path == source || path.startsWith("$source/")) {
-                val destination = to.toString() + path.removePrefix(source)
-                bestEffort { noteMetadataRepository.updatePath(path, destination, nowMillis()) }
+    /** Retry idempotent metadata writes once after the filesystem change has succeeded. */
+    private suspend fun sync(block: suspend () -> Unit): Boolean {
+        repeat(2) {
+            try {
+                block()
+                return true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Report partial success to the browser if the second attempt also fails.
             }
         }
-        bestEffort { favoritesRepository.updatePath(source, to.toString()) }
+        return false
     }
 
-    private suspend fun <T> bestEffort(block: suspend () -> T): T? = try {
-        block()
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: Exception) {
-        null
+    suspend fun moveNoteMetadata(from: Path, to: Path): Boolean {
+        val source = from.toString()
+        val notesSynced = sync {
+            for (note in noteMetadataRepository.observeNotes().first()) {
+                if (note.path == source || note.path.startsWith("$source/")) {
+                    val destination = to.toString() + note.path.removePrefix(source)
+                    noteMetadataRepository.updatePath(note.path, destination, note.updatedAt)
+                }
+            }
+        }
+        val favoritesSynced = sync { favoritesRepository.updatePath(source, to.toString()) }
+        return notesSynced && favoritesSynced
     }
 
-    suspend fun removeTrashMetadata(path: Path) {
+    suspend fun removeTrashMetadata(path: Path): Boolean {
         val source = path.toString()
-        bestEffort { noteMetadataRepository.deleteByPathRecursively(source) }
-        val favorites = bestEffort { favoritesRepository.favorites.first() } ?: emptySet()
-        favorites.filter {
-            it == source || it.startsWith("$source/")
-        }.forEach { bestEffort { favoritesRepository.removeFavorite(it) } }
+        val notesSynced = sync { noteMetadataRepository.deleteByPathRecursively(source) }
+        val favoritesSynced = sync {
+            favoritesRepository.favorites.first().filter {
+                it == source || it.startsWith("$source/")
+            }.forEach { favoritesRepository.removeFavorite(it) }
+        }
+        return notesSynced && favoritesSynced
     }
-
 
     suspend fun ensureNotebookDirectory(path: Path) {
         val parent = path.parent ?: return
@@ -63,7 +73,8 @@ internal class FileBrowserOperations(
     suspend fun createFile(parent: Path, name: String): Path? {
         val created = fileRepository.createFile(parent, name)
         if (created != null) {
-            bestEffort { noteMetadataRepository.upsertFromPath(created.toString(), nowMillis()) }
+            // An index scan can recreate this initial row from the new file.
+            sync { noteMetadataRepository.upsertFromPath(created.toString(), nowMillis()) }
         }
         return created
     }

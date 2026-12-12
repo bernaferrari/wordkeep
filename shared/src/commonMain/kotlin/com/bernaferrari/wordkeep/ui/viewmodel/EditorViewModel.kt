@@ -6,11 +6,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bernaferrari.wordkeep.data.repository.EditorDraft
 import com.bernaferrari.wordkeep.data.repository.EditorDraftStore
 import com.bernaferrari.wordkeep.data.repository.buildConflictCopyName
 import com.bernaferrari.wordkeep.data.repository.platformEditorDraftStore
 import com.bernaferrari.wordkeep.domain.model.Document
+import com.bernaferrari.wordkeep.domain.model.titleFromPath
 import com.bernaferrari.wordkeep.domain.repository.ConflictPolicy
 import com.bernaferrari.wordkeep.domain.repository.DocumentRenameResult
 import com.bernaferrari.wordkeep.domain.repository.DocumentSaveResult
@@ -19,7 +19,7 @@ import com.bernaferrari.wordkeep.domain.repository.IFavoritesRepository
 import com.bernaferrari.wordkeep.domain.repository.INoteMetadataRepository
 import com.bernaferrari.wordkeep.ui.components.UserMessageManager
 import com.bernaferrari.wordkeep.ui.screens.editor.EditorUndoRedoState
-import com.bernaferrari.wordkeep.ui.screens.editor.commitTitleRenameIfNeeded
+import com.bernaferrari.wordkeep.domain.model.commitTitleRenameIfNeeded
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -153,7 +153,7 @@ class EditorViewModel(
                         content = TextFieldValue(editorText)
                         setTitleProgrammatically(
                             loaded.title.ifBlank {
-                                com.bernaferrari.wordkeep.data.local.db.titleFromPath(loaded.path.toString())
+                                titleFromPath(loaded.path.toString())
                             },
                         )
                         committedTitle = titleInputState.value
@@ -203,17 +203,7 @@ class EditorViewModel(
         if (trackTyping) undoRedo.trackContentChange(content, value)
         content = value
         if (!textChanged) return
-        // Same-tab reload recovery journal — synchronously recorded against the acknowledged
-        // baseline so a refresh can restore exact text without touching the filesystem index.
-        document?.let { doc ->
-            if (value.text == doc.content) {
-                // Back at the acknowledged baseline (e.g. undo): no journal may survive —
-                // a stale draft would shadow a real external edit after a reload.
-                draftStore.remove(doc.path.toString())
-            } else {
-                draftStore.put(doc.path.toString(), EditorDraft(base = doc.content, text = value.text))
-            }
-        }
+        document?.let { draftStore.record(it, value.text) }
         autosave?.cancel()
         if (conflictState != null) {
             autosave = null
@@ -226,47 +216,13 @@ class EditorViewModel(
         }
     }
 
-    /**
-     * Writes [local] into the conflict recovery copy without ever overwriting an externally
-     * changed copy: a copy identical to the request is reused, a copy differing from the last
-     * successfully written snapshot (or a vanished one) is left untouched and a new unique
-     * sibling is created instead, otherwise the copy is updated guarded by FAIL_ON_CONFLICT.
-     */
-    private suspend fun ensureConflictCopy(conflict: EditorConflictState, local: String): Document? {
-        val copyPath = conflict.conflictCopyPath
-        if (copyPath != null) {
-            val loaded = documentRepository.loadDocument(copyPath)
-            if (loaded != null) {
-                if (loaded.content == local) return loaded
-                if (loaded.content == conflict.localContent) {
-                    when (val result = documentRepository.saveDocument(
-                        document = loaded,
-                        content = local,
-                        conflictPolicy = ConflictPolicy.FAIL_ON_CONFLICT,
-                        existingConflictCopyPath = copyPath,
-                    )) {
-                        is DocumentSaveResult.Saved -> return result.document
-                        is DocumentSaveResult.Failed -> return null
-                        is DocumentSaveResult.Conflict -> Unit // raced — fall through to a new sibling
-                    }
-                }
-                // else: externally edited — never overwrite, create a unique sibling below.
-            }
-        }
-        val parent = conflict.diskDocument.path.parent ?: ".".toPath()
-        return documentRepository.createDocument(
-            parent / buildConflictCopyName(conflict.diskDocument.path.name),
-            local,
-        )
-    }
-
     fun flushOnStop() {
         viewModelScope.launch {
             val saveNormally = writes.withLock {
                 val conflict = conflictState
                 if (conflict != null) {
                     try {
-                        val copyDocument = ensureConflictCopy(conflict, content.text)
+                        val copyDocument = documentRepository.ensureConflictCopy(conflict, content.text)
                         if (copyDocument != null) {
                             // Record the baseline as what the copy actually contains now —
                             // the user may have typed more while the write was suspended.
@@ -287,7 +243,7 @@ class EditorViewModel(
                     true
                 }
             }
-            if (saveNormally) save()
+            if (saveNormally) save(commitTitle = true)
         }
     }
 
@@ -305,6 +261,21 @@ class EditorViewModel(
             true
         }
 
+    private suspend fun recoverMissingDocument(previous: Document, text: String): Boolean {
+        val revision = titleEditRevision
+        val parent = previous.path.parent ?: ".".toPath()
+        val recovery = documentRepository.createDocument(
+            parent / buildConflictCopyName(previous.path.name), text,
+        ) ?: return false
+        draftStore.remove(previous.path.toString())
+        document = recovery
+        draftStore.record(recovery, content.text)
+        committedTitle = recovery.title.ifBlank { titleFromPath(recovery.path.toString()) }
+        if (titleEditRevision == revision) setTitleProgrammatically(committedTitle)
+        messageManager.info(resolveString(Res.string.saved_to_recovery_copy, recovery.path.toString()))
+        return true
+    }
+
     private suspend fun saveLocked(commitTitle: Boolean = false, notifySuccess: Boolean = false): Boolean {
         if (conflictState != null) return false
         val previous = document ?: return true
@@ -320,21 +291,7 @@ class EditorViewModel(
                     is DocumentSaveResult.Saved -> {
                         document = result.document
                         metadataPending = !result.metadataSynced
-                        // Rebase or clear the reload journal: remove only when the exact
-                        // journaled text persisted; otherwise rebase pending text onto the
-                        // newly acknowledged baseline.
-                        val journalPath = previous.path.toString()
-                        // Unconditional: an undo to the previous baseline during the suspended
-                        // save deletes the journal key, yet after the save that undo is newly
-                        // dirty and must be journaled even when no key currently exists.
-                        if (content.text == result.document.content) {
-                            draftStore.remove(journalPath)
-                        } else {
-                            draftStore.put(
-                                journalPath,
-                                EditorDraft(base = result.document.content, text = content.text),
-                            )
-                        }
+                        draftStore.record(result.document, content.text)
                     }
 
                     is DocumentSaveResult.Conflict -> {
@@ -349,55 +306,15 @@ class EditorViewModel(
                     }
 
                     is DocumentSaveResult.Failed -> {
-                        if (result.reason == DocumentSaveResult.FailureReason.NOT_FOUND) {
-                            // The original vanished underneath the editor — never silently
-                            // recreate it; preserve the draft in a unique recovery sibling.
-                            val parent = previous.path.parent ?: ".".toPath()
-                            val titleRevisionBeforeRecovery = titleEditRevision
-                            val recovery = try {
-                                documentRepository.createDocument(
-                                    parent / buildConflictCopyName(previous.path.name),
-                                    text,
-                                )
-                            } catch (error: CancellationException) {
-                                throw error
-                            } catch (_: Exception) {
-                                null
-                            }
-                            if (recovery != null) {
-                                draftStore.remove(previous.path.toString())
-                                document = recovery
-                                // Text typed while the save was suspended must travel with
-                                // the editor onto the recovery path, rebased on what was
-                                // actually persisted there.
-                                if (content.text != text) {
-                                    draftStore.put(
-                                        recovery.path.toString(),
-                                        EditorDraft(base = recovery.content, text = content.text),
-                                    )
-                                }
-                                // Adopt the recovery title only when the user did not type a
-                                // newer one while the recovery write was suspended.
-                                if (titleEditRevision == titleRevisionBeforeRecovery) {
-                                    setTitleProgrammatically(
-                                        recovery.title.ifBlank {
-                                            com.bernaferrari.wordkeep.data.local.db.titleFromPath(recovery.path.toString())
-                                        },
-                                    )
-                                }
-                                committedTitle = recovery.title
-                                messageManager.info(
-                                    resolveString(Res.string.saved_to_recovery_copy, recovery.path.toString())
-                                )
-                                return true
-                            }
-                        }
+                        if (result.reason == DocumentSaveResult.FailureReason.NOT_FOUND &&
+                            recoverMissingDocument(previous, text)
+                        ) return true
                         messageManager.error(resolveString(Res.string.failed_to_save))
                         return false
                     }
                 }
             }
-            if (commitTitle) {
+            if (commitTitle && isTitleDirty) {
                 val title = titleInput
                 val result = commitTitleRenameIfNeeded(title, document) { doc, name ->
                     when (val renameResult = documentRepository.renameDocument(doc, name)) {
@@ -443,7 +360,7 @@ class EditorViewModel(
     suspend fun resolveConflictKeepBoth(): Boolean = writes.withLock {
         val conflict = conflictState ?: return@withLock true
         val copyDocument = try {
-            ensureConflictCopy(conflict, content.text)
+            documentRepository.ensureConflictCopy(conflict, content.text)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -458,7 +375,7 @@ class EditorViewModel(
         autosave = null
         draftStore.remove(conflict.diskDocument.path.toString())
         document = copyDocument
-        setTitleProgrammatically(copyDocument.title.ifBlank { com.bernaferrari.wordkeep.data.local.db.titleFromPath(copyDocument.path.toString()) })
+        setTitleProgrammatically(copyDocument.title.ifBlank { titleFromPath(copyDocument.path.toString()) })
         committedTitle = titleInputState.value
         conflictState = null
         true
@@ -486,7 +403,7 @@ class EditorViewModel(
         draftStore.remove(conflict.diskDocument.path.toString())
         document = fresh
         content = TextFieldValue(fresh.content)
-        setTitleProgrammatically(fresh.title.ifBlank { com.bernaferrari.wordkeep.data.local.db.titleFromPath(fresh.path.toString()) })
+        setTitleProgrammatically(fresh.title.ifBlank { titleFromPath(fresh.path.toString()) })
         committedTitle = titleInputState.value
         conflictState = null
         true

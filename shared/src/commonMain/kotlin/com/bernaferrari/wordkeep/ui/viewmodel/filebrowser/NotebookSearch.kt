@@ -42,15 +42,27 @@ internal fun notebookSearchStates(
     if (error is CancellationException) throw error else emit(NotebookSearchUiState.Failed)
 }
 
-/**
- * Full-content notebook search. Reads every candidate note body at most once, in ranking
- * order, so a hit cap can never evict a higher-ranked result. Bodies are never retained in
- * the output — only short, Unicode-safe previews around the match.
- */
+/** One search surface. A longer query cannot match an unchanged file that missed its prefix. */
+internal class SearchRefinement {
+    private var previous = ""
+    private var misses: Set<FileInfo> = emptySet()
+
+    fun unchangedMisses(query: String): Set<FileInfo> =
+        if (previous.isNotEmpty() && query.length > previous.length && query.startsWith(previous, ignoreCase = true))
+            misses else emptySet()
+
+    fun completed(query: String, files: Set<FileInfo>) {
+        previous = query
+        misses = files
+    }
+}
+
+/** Keep only short match previews. Never retain full note bodies between searches. */
 internal suspend fun searchNotebook(
     repo: IFileRepository,
     root: Path,
     rawQuery: String,
+    refinement: SearchRefinement = SearchRefinement(),
 ): NotebookSearchResult {
     // An unavailable root is an error, never a successfully empty notebook.
     if (!repo.isDirectory(root)) throw IOException("Notebook root unavailable: $root")
@@ -64,6 +76,7 @@ internal suspend fun searchNotebook(
     }.sortedWith(compareByDescending<FileInfo> { it.lastModified }.thenBy { it.path.toString() })
 
     if (needle.isEmpty()) {
+        refinement.completed("", emptySet())
         // Blank query: newest notes by metadata; load ONLY their card previews, never bodies.
         var incomplete = false
         val files = candidates.take(40).mapNotNull { info ->
@@ -107,10 +120,15 @@ internal suspend fun searchNotebook(
         tier to info
     }.sortedBy { it.first }
 
+    val previousMisses = refinement.unchangedMisses(needle)
+    val misses = mutableSetOf<FileInfo>()
     val results = mutableListOf<FileInfo>()
     var incomplete = false
     for ((tier, info) in ordered) {
-        if (results.size >= 80) break
+        if (tier == 2 && info in previousMisses) {
+            misses += info
+            continue
+        }
         // One file at a time, cooperating with cancellation (including single-threaded wasm).
         yield()
         val body = try {
@@ -132,8 +150,12 @@ internal suspend fun searchNotebook(
             results.add(
                 info.copy(preview = if (hasMatch) bodyMatchPreview(body, needle) else unicodeSafeHead(body, 400))
             )
+        } else if (info.lastModified > 0L) {
+            misses += info
         }
     }
+    currentCoroutineContext().ensureActive()
+    refinement.completed(needle, misses)
     return NotebookSearchResult(results, incomplete)
 }
 

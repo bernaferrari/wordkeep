@@ -211,7 +211,7 @@
     <string name="new_folder">New Folder</string>
     <string name="new_note">New Note</string>
     <string name="share_with_images">Share with Images</string>
-    <string name="share_with_images_description">Creates a ZIP with markdown and all images</string>
+    <string name="share_with_images_description">Creates a ZIP with the note and its linked images</string>
 
     <string name="more_options">More options</string>
     <string name="title_label">Title</string>
@@ -320,4 +320,7 @@
     <string name="switch_notebook_storage_description">Open the notebook at %1$s. Your current notebook is at %2$s.</string>
     <string name="rename_sync_pending">Renamed. Notebook details will sync on the next scan.</string>
     <string name="notebook_view_options">Notebook view options</string>
+    <string name="metadata_sync_failed">Files changed, but some labels, colors or favorites could not be updated.</string>
+    <string name="folders_first">Folders first</string>
+    <string name="failed_to_create_folder">Couldn’t create folder</string>
 </resources>

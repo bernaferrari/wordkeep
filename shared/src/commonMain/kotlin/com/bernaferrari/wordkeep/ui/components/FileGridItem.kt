@@ -79,6 +79,7 @@ fun FileGridItem(
     selectionMode: Boolean,
     isPinned: Boolean,
     isFavorite: Boolean,
+    isKeyboardSelected: Boolean = false,
     color: Int? = null,
     imagePreviewUrl: String? = null,
     labels: List<String> = emptyList(),
@@ -140,7 +141,7 @@ fun FileGridItem(
             shape = cardShape,
             colors = CardDefaults.cardColors(containerColor = containerColor),
             elevation = CardDefaults.cardElevation(defaultElevation = MarkorTheme.elevation.level0),
-            border = if (isSelected) BorderStroke(
+            border = if (isSelected || isKeyboardSelected) BorderStroke(
                 2.dp,
                 MaterialTheme.colorScheme.primary
             ) else null,
@@ -226,7 +227,7 @@ fun FileGridItem(
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(
-                                text = com.bernaferrari.wordkeep.data.local.db.titleFromPath(file.path.toString()),
+                                text = com.bernaferrari.wordkeep.domain.model.titleFromPath(file.path.toString()),
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -247,7 +248,7 @@ fun FileGridItem(
 
                     val cardPreview = remember(file.preview, file.name) {
                         file.preview
-                            ?.let { stripRedundantTitle(it, com.bernaferrari.wordkeep.data.local.db.titleFromPath(file.path.toString())) }
+                            ?.let { stripRedundantTitle(it, com.bernaferrari.wordkeep.domain.model.titleFromPath(file.path.toString())) }
                             ?.takeIf { it.isNotBlank() }
                     }
                     if (cardPreview != null) {

@@ -14,6 +14,14 @@ import kotlin.test.assertTrue
 
 class FileRepositoryTest {
     @Test
+    fun listingIsMetadataOnlyAndPreviewIsLoadedOnDemand() = runTest {
+        val fixture = fileFixture()
+        val path = fixture.write("note.md", "preview")
+        assertEquals(null, fixture.files.listFiles(path.parent!!).single().preview)
+        assertEquals("preview", fixture.files.getFileInfo(path)?.preview)
+    }
+
+    @Test
     fun directoryListingDistinguishesMissingFromEmpty() = runTest {
         val fixture = fileFixture()
         assertTrue(fixture.files.listFiles("/Notebook".toPath()).isEmpty())
