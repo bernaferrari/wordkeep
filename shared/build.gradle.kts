@@ -166,7 +166,7 @@ kotlin {
             implementation(kotlin("test"))
         }
         wasmJsMain.dependencies {
-            implementation("org.jetbrains.kotlinx:kotlinx-browser:0.5.0")
+            implementation("org.jetbrains.kotlinx:kotlinx-browser:0.6.1")
             // Room 3 web (official): WebWorkerSQLiteDriver + local worker package
             // https://developer.android.com/jetpack/androidx/releases/room3#3.0.0
             implementation(libs.androidx.sqlite.web)
