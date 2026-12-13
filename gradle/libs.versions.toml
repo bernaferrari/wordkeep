@@ -1,6 +1,6 @@
 [versions]
 activityCompose = "1.13.0"
-agp = "9.5.3"
+agp = "9.4.0"
 appfunctions = "1.0.0"
 assertj = "3.27.7"
 coil = "3.7.0"
